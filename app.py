@@ -10,6 +10,7 @@ for pkg, mod in [("python-docx", "docx"), ("pypdf", "pypdf")]:
 
 import streamlit as st
 from docx import Document
+from docx.text.paragraph import Paragraph
 from pypdf import PdfReader
 
 st.set_page_config(page_title="Audit Report Auto-Filler", page_icon="📄", layout="centered")
@@ -145,13 +146,15 @@ def build_docx(doc_bytes, gp, tk, ds, v, p4):
         ("૧૪,૫૨,૯૨૭.૦૦", v["ti"]), ("૨૯,૬૯,૯૯૯.૦૦", v["gt"]), ("૧૩,૯૧,૩૬૧.૦૦", v["exp"]),
         ("૧૩,૯૧,૩૬૧.૦", v["exp1"]), ("૧૫,૭૮,૬૩૮.૦૦", v["cl"]),
     ]
+    # Strictly matches ONLY "જિલ્લો" or "જીલ્લો" (ending in ો), ignoring "જિલ્લા" and "જીલ્લા"
+    jillo_pat = r"([જજી]\u0abf\u0ab2[\u0acd\u200c\u200d]*\u0ab2\u0acb[\u200c\u200d]*\s*[:\-–]?\s*)([^\s,।\n]+)"
+
     def proc(p, in_t=False):
         if not p.runs: return
         if gp: sub_r(p, r"((?:ગૃપ\s*)?ગ્રામ\s*પં[^\s]{1,5}ત\s*[:\-–]?\s*)([^\s,।\n]+)", 2, gp)
         if tk: sub_r(p, r"(તા[^\s]{1,4}ક[ોાે]\s*[:\-–]?\s*)([^\s,।\n]+)", 2, tk)
         if ds:
-            # Strictly matches ONLY "જિલ્લો" or "જીલ્લો" (ending in ો), ignoring "જિલ્લા"
-            sub_r(p, r"([જજી]લ્લો\s*[:\-–]?\s*)([^\s,।\n]+)", 2, ds)
+            sub_r(p, jillo_pat, 2, ds)
             sub_r(p, r"(કલેકટરશ્રી\s*,\s*)([^\s,।\n]+)", 2, ds)
         for pat, val in br: sub_r(p, pat, 1, val)
         if in_t:
@@ -177,6 +180,10 @@ def build_docx(doc_bytes, gp, tk, ds, v, p4):
     for s in doc.sections:
         for p in s.header.paragraphs: proc(p, False)
         for p in s.footer.paragraphs: proc(p, False)
+    # Also scan inside any Word Text Boxes
+    for txbx_p in doc.element.xpath(".//w:txbxContent//w:p"):
+        proc(Paragraph(txbx_p, doc), False)
+
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue()
