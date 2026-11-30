@@ -13,6 +13,7 @@ except ImportError:
 import streamlit as st
 import urllib.request
 import urllib.parse
+import urllib.error
 import base64
 import json
 import re
@@ -22,19 +23,17 @@ st.set_page_config(page_title="Audit Report Auto-Filler", page_icon="📄", layo
 st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Step 1: ગ્રામ પંચાયત, તાલુકો, જિલ્લો)")
 
 # 1. Free Gemini API Key Input
-api_key = st.text_input("🔑 તમારી Free Gemini API Key (AIza... વાળી) અહીં નાખો:", type="password")
+api_key = st.text_input("🔑 તમારી Free Gemini API Key અહીં નાખો (પેસ્ટ કરીને Enter દબાવો):", type="password")
 
 # 2. Upload Source PDF or Photo
 st.subheader("૧. માહિતી વાળી PDF અથવા ફોટો અપલોડ કરો")
 source_file = st.file_uploader("વાર્ષિક સરવૈયુ PDF અથવા ફોટો પસંદ કરો", type=["pdf", "jpg", "jpeg", "png"])
 
 def call_gemini_rest(api_key, file_bytes, mime_type, prompt_text):
-    # સાચું Google Gemini API એડ્રેસ
     sub = "generativelanguage"
     dom = "googleapis.com"
-    url = f"https://{sub}.{dom}/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    
     b64_data = base64.b64encode(file_bytes).decode("utf-8")
+    
     payload = {
         "contents": [{
             "parts": [
@@ -46,15 +45,32 @@ def call_gemini_rest(api_key, file_bytes, mime_type, prompt_text):
             "response_mime_type": "application/json"
         }
     }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST"
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        result = json.loads(resp.read().decode("utf-8"))
-        return result["candidates"][0]["content"]["parts"][0]["text"]
+    
+    # અલગ-અલગ મોડેલ વારાફરતી ચેક કરશે જેથી 404 એરર ન આવે
+    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest", "gemini-1.5-flash"]
+    last_error = None
+    
+    for model_name in models_to_try:
+        url = f"https://{sub}.{dom}/v1beta/models/{model_name}:generateContent?key={api_key}"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                result = json.loads(resp.read().decode("utf-8"))
+                return result["candidates"][0]["content"]["parts"][0]["text"]
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="ignore")
+            last_error = f"HTTP {e.code}: {err_body}"
+            if e.code == 404:
+                continue  # બીજું મોડેલ ટ્રાય કરશે
+            else:
+                raise Exception(last_error)
+                
+    raise Exception(last_error or "કોઈ મોડેલ મળ્યું નહીં.")
 
 def search_internet_for_location(gp_name):
     """ઈન્ટરનેટ (OpenStreetMap) પરથી ગામ/ગ્રામ પંચાયતનો તાલુકો અને જિલ્લો શોધવા માટે"""
@@ -67,7 +83,7 @@ def search_internet_for_location(gp_name):
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             if data:
-                addr = data[0].get("address", {})
+                addr = data.get("address", {})
                 taluka = addr.get("county") or addr.get("suburb") or addr.get("town") or ""
                 district = addr.get("state_district") or addr.get("city") or ""
                 taluka = taluka.replace("તાલુકો", "").replace("Taluka", "").strip()
