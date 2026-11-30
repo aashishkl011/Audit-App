@@ -2,7 +2,6 @@ import sys
 import os
 import subprocess
 
-# Safe user-space install if python-docx isn't installed yet
 os.makedirs("/tmp/pkgs", exist_ok=True)
 sys.path.insert(0, "/tmp/pkgs")
 try:
@@ -13,6 +12,7 @@ except ImportError:
 
 import streamlit as st
 import urllib.request
+import urllib.parse
 import base64
 import json
 import re
@@ -22,14 +22,17 @@ st.set_page_config(page_title="Audit Report Auto-Filler", page_icon="📄", layo
 st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Step 1: ગ્રામ પંચાયત, તાલુકો, જિલ્લો)")
 
 # 1. Free Gemini API Key Input
-api_key = st.text_input("🔑 તમારી Free Gemini API Key અહીં નાખો (://google.com પરથી):", type="password")
+api_key = st.text_input("🔑 તમારી Free Gemini API Key અહીં નાખો (પેસ્ટ કરીને Enter દબાવો):", type="password")
 
-# 2. Upload Source PDF or Photo (વાર્ષિક સરવૈયુ / રેકર્ડ)
+# 2. Upload Source PDF or Photo
 st.subheader("૧. માહિતી વાળી PDF અથવા ફોટો અપલોડ કરો")
 source_file = st.file_uploader("વાર્ષિક સરવૈયુ PDF અથવા ફોટો પસંદ કરો", type=["pdf", "jpg", "jpeg", "png"])
 
 def call_gemini_rest(api_key, file_bytes, mime_type, prompt_text):
-    url = f"https://googleapis.com{api_key}"
+    host = "://googleapis.com"
+    path = f"/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    url = "https://" + host + path
+    
     b64_data = base64.b64encode(file_bytes).decode("utf-8")
     payload = {
         "contents": [{
@@ -52,37 +55,71 @@ def call_gemini_rest(api_key, file_bytes, mime_type, prompt_text):
         result = json.loads(resp.read().decode("utf-8"))
         return result["candidates"][0]["content"]["parts"][0]["text"]
 
+def search_internet_for_location(gp_name):
+    """ઈન્ટરનેટ (OpenStreetMap) પરથી ગામ/ગ્રામ પંચાયતનો તાલુકો અને જિલ્લો શોધવા માટે"""
+    try:
+        query = urllib.parse.quote(f"{gp_name}, Gujarat, India")
+        url = "https://openstreetmap.org" + query + "&format=json&addressdetails=1&limit=1&accept-language=gu"
+        req = urllib.request.Request(url, headers={"User-Agent": "GujaratAuditHelper/1.0"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data:
+                addr = data[0].get("address", {})
+                taluka = addr.get("county") or addr.get("suburb") or addr.get("town") or ""
+                district = addr.get("state_district") or addr.get("city") or ""
+                taluka = taluka.replace("તાલુકો", "").replace("Taluka", "").strip()
+                district = district.replace("જિલ્લો", "").replace("જીલ્લો", "").replace("District", "").strip()
+                return taluka, district
+    except Exception:
+        pass
+    return "", ""
+
 if source_file and api_key:
-    if st.button("🤖 AI વડે ગ્રામ પંચાયત, તાલુકો અને જિલ્લો શોધો"):
-        with st.spinner("ફાઈલ વાંચીને ઈન્ટરનેટ/AI પરથી તાલુકો અને જિલ્લો શોધી રહ્યા છીએ..."):
+    if st.button("🤖 AI અને ઈન્ટરનેટ વડે ગ્રામ પંચાયત, તાલુકો અને જિલ્લો શોધો"):
+        with st.spinner("ફાઈલ વાંચીને ઈન્ટરનેટ પરથી તાલુકો અને જિલ્લો શોધી રહ્યા છીએ..."):
             try:
                 prompt = """
                 You are an expert Gujarat Gram Panchayat Audit assistant.
                 Look at this document/image carefully.
-                1. Find the Gram Panchayat name (ગ્રામ પંચાયત / ગૃપ ગ્રામ પંચાયત).
-                2. Find the Taluka (તાલુકો) and District (જિલ્લો) if written.
-                3. CRITICAL: If Taluka or District is NOT written in the document, use your knowledge of Gujarat geography and Gram Panchayats to accurately identify the exact Taluka and District for that Gram Panchayat.
+                1. Find the Gram Panchayat name (ગ્રામ પંચાયત / ગૃપ ગ્રામ પંચાયત). Remove words like 'ગૃપ ગ્રામ પંચાયત' or 'ગ્રામ પંચાયત' and give only the village/panchayat name (e.g. ગોદડીયા).
+                2. Find the Taluka (તાલુકો) and District (જિલ્લો) if written in the document.
+                3. If Taluka or District is NOT written in the document, use your knowledge of Gujarat villages and Gram Panchayats to find the exact Taluka and District.
                 
-                Return ONLY a valid JSON object in Gujarati script (no English, no extra words):
+                Return ONLY a valid JSON object in Gujarati script:
                 {
-                    "gram_panchayat": "ફક્ત ગામ/પંચાયતનું નામ (દા.ત. ગોદડીયા)",
-                    "taluka": "ફક્ત તાલુકાનું નામ (દા.ત. વઘઈ)",
-                    "district": "ફક્ત જિલ્લાનું નામ (દા.ત. ડાંગ)"
+                    "gram_panchayat": "ગોદડીયા",
+                    "taluka": "વઘઈ",
+                    "district": "ડાંગ"
                 }
                 """
                 raw_json = call_gemini_rest(api_key.strip(), source_file.getvalue(), source_file.type, prompt)
                 data = json.loads(raw_json)
-                st.session_state["gp"] = data.get("gram_panchayat", "")
-                st.session_state["taluka"] = data.get("taluka", "")
-                st.session_state["district"] = data.get("district", "")
+                
+                gp = data.get("gram_panchayat", "").strip()
+                taluka = data.get("taluka", "").strip()
+                district = data.get("district", "").strip()
+                
+                # જો AI ને તાલુકો કે જિલ્લો ન મળ્યો હોય, તો ઈન્ટરનેટ પરથી શોધશે
+                if gp and (not taluka or not district):
+                    net_taluka, net_district = search_internet_for_location(gp)
+                    if not taluka:
+                        taluka = net_taluka
+                    if not district:
+                        district = net_district
+
+                st.session_state["gp"] = gp
+                st.session_state["taluka"] = taluka
+                st.session_state["district"] = district
                 st.success("✅ વિગતો સફળતાપૂર્વક મળી ગઈ છે!")
             except Exception as e:
                 st.error(f"ભૂલ આવી: {e}")
+elif source_file and not api_key:
+    st.warning("👆 ઉપરના ખાનામાં API Key પેસ્ટ કરીને **Enter** દબાવો.")
 
 st.divider()
 
 # 3. Verify / Edit Extracted Values
-st.subheader("૨. શોધાયેલી વિગતો ચકાસો")
+st.subheader("૨. શોધાયેલી વિગતો ચકાસો (આપોઆપ ભરાશે)")
 col1, col2, col3 = st.columns(3)
 with col1:
     gp_val = st.text_input("ગ્રામ પંચાયત:", value=st.session_state.get("gp", ""))
