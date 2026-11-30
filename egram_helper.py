@@ -3,10 +3,34 @@ from docx import Document
 from docx.text.paragraph import Paragraph
 from pypdf import PdfReader
 from bs4 import BeautifulSoup
-from google.transliteration import transliterate_text
 
 GUJ = str.maketrans("0123456789", "૦૧૨૩૪૫૬૭૮૯")
 ENG = str.maketrans("૦૧૨૩૪૫૬૭૮૯", "0123456789")
+
+# Built-in Gujarati -> English phonetic map (zero external library needed)
+GUJ_MAP = {
+    "અ":"a","આ":"a","ઇ":"i","ઈ":"i","ઉ":"u","ઊ":"u","એ":"e","ઐ":"ai","ઓ":"o","ઔ":"au",
+    "ક":"k","ખ":"kh","ગ":"g","ઘ":"gh","ચ":"ch","છ":"chh","જ":"j","ઝ":"jh",
+    "ટ":"t","ઠ":"th","ડ":"d","ઢ":"dh","ણ":"n","ત":"t","થ":"th","દ":"d","ધ":"dh","ન":"n",
+    "પ":"p","ફ":"f","બ":"b","ભ":"bh","મ":"m","ય":"y","ર":"r","લ":"l","વ":"v","ળ":"l",
+    "શ":"sh","ષ":"sh","સ":"s","હ":"h","ક્ષ":"ksh","જ્ઞ":"gn",
+    "ા":"a","િ":"i","ી":"i","ુ":"u","ૂ":"u","ે":"e","ૈ":"ai","ો":"o","ૌ":"au","ં":"n","ઃ":"h","્":""
+}
+VOWEL_SIGNS = {"ા","િ","ી","ુ","ૂ","ે","ૈ","ો","ૌ","્"}
+CONSONANTS = set("કખગઘચછજઝટઠડઢણતથદધનપફબભમયરલવળશષસહ")
+
+def guj_to_eng_phonetic(text):
+    out = list()
+    chars = list(text)
+    for i, ch in enumerate(chars):
+        nxt = chars[i + 1] if i + 1 < len(chars) else ""
+        if ch in CONSONANTS:
+            out.append(GUJ_MAP.get(ch, ""))
+            if nxt not in VOWEL_SIGNS and i + 1 < len(chars):
+                out.append("a")
+        else:
+            out.append(GUJ_MAP.get(ch, ch))
+    return "".join(out).lower().strip()
 
 def to_float(s):
     if not s:
@@ -74,11 +98,8 @@ def fetch_html(url):
 def guj_vars(word):
     if not word:
         return list()
-    try:
-        eng = transliterate_text(word, lang_code="en").lower().strip()
-    except Exception:
-        eng = word.lower().strip()
-    v = {eng, word.lower().strip(), eng.replace("iya", "ia"), eng.replace("v", "w"), eng.replace("w", "v")}
+    eng = guj_to_eng_phonetic(word)
+    v = {eng, word.lower().strip(), eng.replace("iya", "ia"), eng.replace("v", "w"), eng.replace("w", "v"), eng.replace("gh", "g")}
     return [x for x in v if x]
 
 def parse_egram(html):
