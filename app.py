@@ -266,3 +266,4 @@ if word_file and st.button("⚡ આખી Word ફાઈલ (પત્રક-૨
         "total_income": format_gujarati_currency(total_income_calc),
         "grand_total": format_gujarati_currency(grand_total_val),
         "expense": format_gujarati_currency(expense_val),
+        }
