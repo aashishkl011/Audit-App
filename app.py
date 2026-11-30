@@ -1,3 +1,13 @@
+import subprocess
+import sys
+
+# Auto-install missing libraries if Streamlit Cloud skipped requirements.txt
+for pkg, mod in [("google-genai", "google.genai"), ("python-docx", "docx"), ("Pillow", "PIL")]:
+    try:
+        __import__(mod)
+    except ImportError:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", pkg])
+
 import streamlit as st
 from google import genai
 from google.genai import types
@@ -9,7 +19,7 @@ import io
 st.set_page_config(page_title="Audit Report Auto-Filler", page_icon="📄", layout="centered")
 st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Step 1: ગ્રામ પંચાયત, તાલુકો, જિલ્લો)")
 
-# 1. Free Gemini API Key Input (Saved in browser session)
+# 1. Free Gemini API Key Input
 api_key = st.text_input("🔑 તમારી Free Gemini API Key અહીં નાખો (://google.com પરથી):", type="password")
 
 # 2. Upload Source PDF or Photo (વાર્ષિક સરવૈયુ / રેકર્ડ)
@@ -84,30 +94,24 @@ def replace_panchayat_details_in_docx(doc_bytes, new_gp, new_taluka, new_dist):
         if not any(k in text for k in ["ગ્રામ પંચાયત", "તાલુકો", "જિલ્લો", "જીલ્લો"]):
             return
 
-        # Replace 'ગ્રામ પંચાયત ડોકપાતળ' -> 'ગ્રામ પંચાયત <new_gp>'
         if new_gp:
             text = re.sub(r"(ગ્રામ\s*પંચાયત\s+)([^\s,।\n]+)", rf"\g<1>{new_gp}", text)
-        # Replace 'તાલુકો વઘઈ' -> 'તાલુકો <new_taluka>'
         if new_taluka:
             text = re.sub(r"(તાલુકો\s+)([^\s,।\n]+)", rf"\g<1>{new_taluka}", text)
-        # Replace 'જિલ્લો ડાંગ' or 'જીલ્લો ડાંગ' -> 'જિલ્લો <new_dist>'
         if new_dist:
             text = re.sub(r"([જજી]લ્લો\s+)([^\s,।\n]+)", rf"\g<1>{new_dist}", text)
 
         p.text = text
 
-    # Update all normal paragraphs
     for p in doc.paragraphs:
         update_paragraph(p)
 
-    # Update all tables (including header boxes and copy-to sections)
     for table in doc.tables:
         for row in table.rows:
             for cell in row.cells:
                 for p in cell.paragraphs:
                     update_paragraph(p)
 
-    # Update headers and footers
     for section in doc.sections:
         for p in section.header.paragraphs:
             update_paragraph(p)
