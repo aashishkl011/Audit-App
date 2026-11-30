@@ -18,7 +18,7 @@ import re
 import io
 
 st.set_page_config(page_title="Audit Report Auto-Filler", page_icon="📄", layout="centered")
-st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Complete Auto-Updater)")
+st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Step 1 + Step 2)")
 
 # --- Gujarati Digit & Currency Helpers ---
 GUJ_DIGITS = str.maketrans("0123456789", "૦૧૨૩૪૫૬૭૮૯")
@@ -61,7 +61,7 @@ def extract_details_from_pdf(pdf_bytes):
         if extracted:
             full_text += extracted + "\n"
 
-    # Step 1: Gram Panchayat, Taluka, District
+    # Step 1: Gram Panchayat, Taluka, District (with OCR tolerance)
     gp_match = re.search(r"(?:ગૃપ\s*)?ગ્રામ\s*પં[^\s]{1,5}ત\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
     taluka_match = re.search(r"તા[^\s]{1,4}ક[ોા]\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
     dist_match = re.search(r"[જજી][^\s]{1,5}લ[ોા]\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
@@ -70,15 +70,52 @@ def extract_details_from_pdf(pdf_bytes):
     taluka = taluka_match.group(1).strip() if taluka_match else ""
     dist = dist_match.group(1).strip() if dist_match else ""
 
-    # Step 2: Financial Amounts from PDF
+    # Step 2: Flexible Amount Extractor (handles Gujarati typos, OCR quirks, English, and short forms)
     def find_amount(label_regex):
-        m = re.search(label_regex + r"[^\d૦-૯\-]{0,20}([\d૦-૯,]+\.\d{2}|[\d૦-૯,]+)", full_text)
+        m = re.search(label_regex + r"[^\d૦-૯\n]{0,35}([\d૦-૯,]+(?:\.\d{1,2})?)", full_text, re.IGNORECASE)
         return to_float(m.group(1)) if m else 0.0
 
-    opening_bal = find_amount(r"ઉઘડતી\s*સી?લક")
-    interest = find_amount(r"વ્યાજ")
-    grant = find_amount(r"ગ્રાન્ટ|કુલ\s*આવક")
-    total_exp = find_amount(r"કુલ\s*ખર્ચ")
+    # Matches: ઉઘડતી સિલક, ઉધડતી સીલક, ઉ.સિ., ઉ.સી., Opening Balance, Ughadati Silak, O.B.
+    opening_pat = (
+        r"(?:"
+        r"ઉ[ઘધ][ડદ]તી\s*[સસી]ી?લક|"
+        r"ઉ\s*\.\s*[સસી]ી?\s*\.?|"
+        r"ugha?d[ai]ti\s*sil[ae]k|"
+        r"opening\s*bal(?:ance)?|"
+        r"o\s*\.\s*b\s*\.?"
+        r")"
+    )
+    opening_bal = find_amount(opening_pat)
+
+    # Matches: વ્યાજ, બેંક વ્યાજ, Interest
+    interest_pat = r"(?:વ્યાજ|interest)"
+    interest = find_amount(interest_pat)
+
+    # Matches: ગ્રાન્ટ, અનુદાન, Grant
+    grant_pat = r"(?:ગ્રાન્ટ|અનુદાન|grant)"
+    grant = find_amount(grant_pat)
+
+    # Matches: કુલ આવક, Total Income (fallback to calculate Grant if Grant isn't explicitly written)
+    total_income_pat = r"(?:કુલ\s*આવક|total\s*income|total\s*receipt)"
+    total_income_pdf = find_amount(total_income_pat)
+    if grant == 0.0 and total_income_pdf > 0.0:
+        grant = max(0.0, total_income_pdf - interest)
+
+    # Matches: કુલ ખર્ચ, ખર્ચ, Total Expense
+    expense_pat = r"(?:કુલ\s*ખર્ચ|total\s*exp(?:ense|enditure)?)"
+    total_exp = find_amount(expense_pat)
+
+    # Matches: બંધ સિલક, બંઘ સીલક, બં.સિ., Closing Balance, Bandh Silak, C.B.
+    closing_pat = (
+        r"(?:"
+        r"બં[ધઘ]\s*[સસી]ી?લક|"
+        r"બં?\s*\.\s*[સસી]ી?\s*\.?|"
+        r"bandh\s*sil[ae]k|"
+        r"closing\s*bal(?:ance)?|"
+        r"c\s*\.\s*b\s*\.?"
+        r")"
+    )
+    closing_pdf = find_amount(closing_pat)
 
     return {
         "gp": gp,
@@ -88,6 +125,7 @@ def extract_details_from_pdf(pdf_bytes):
         "interest": interest,
         "grant": grant,
         "expense": total_exp,
+        "closing_pdf": closing_pdf,
         "raw_text": full_text
     }
 
@@ -95,13 +133,17 @@ def extract_details_from_pdf(pdf_bytes):
 st.subheader("૧. તમારી PDF ફાઈલ અપલોડ કરો")
 source_pdf = st.file_uploader("વાર્ષિક સરવૈયુ PDF પસંદ કરો", type=["pdf"])
 
-extracted = {"gp": "", "taluka": "", "dist": "", "opening": 0.0, "interest": 0.0, "grant": 0.0, "expense": 0.0, "raw_text": ""}
+extracted = {
+    "gp": "", "taluka": "", "dist": "",
+    "opening": 0.0, "interest": 0.0, "grant": 0.0,
+    "expense": 0.0, "closing_pdf": 0.0, "raw_text": ""
+}
 
 if source_pdf:
     extracted = extract_details_from_pdf(source_pdf.getvalue())
     st.success("✅ PDF વંચાઈ ગઈ છે! નીચે બધી વિગતો ચકાસો.")
     with st.expander("PDF માંથી વંચાયેલું લખાણ જુઓ"):
-        st.text(extracted["raw_text"][:1500])
+        st.text(extracted["raw_text"][:2000])
 
 st.divider()
 
@@ -127,7 +169,6 @@ with col_b:
 with col_c:
     grant_val = st.number_input("ગ્રાન્ટ [ ]:", value=extracted["grant"], step=100.0, format="%.2f")
 
-# Auto-calculations for પત્રક-૨ & પત્રક-૪
 total_income_calc = interest_val + grant_val
 grand_total_calc = opening_val + total_income_calc
 
@@ -136,31 +177,17 @@ with col_d:
     grand_total_val = st.number_input("કુલ એકંદરે (( )):", value=grand_total_calc, step=100.0, format="%.2f")
 with col_e:
     expense_val = st.number_input("કુલ ખર્ચ {{ }}:", value=extracted["expense"], step=100.0, format="%.2f")
-closing_calc = grand_total_val - expense_val
+
+closing_default = (grand_total_val - expense_val) if (grand_total_val > 0 or expense_val > 0) else extracted["closing_pdf"]
 with col_f:
-    closing_val = st.number_input("બંધ સિલક [[ ]]:", value=closing_calc, step=100.0, format="%.2f")
+    closing_val = st.number_input("બંધ સિલક [[ ]]:", value=closing_default, step=100.0, format="%.2f")
 
 st.caption(f"કુલ આવક (વ્યાજ + ગ્રાન્ટ) આપોઆપ ગણાયેલ: **{format_gujarati_currency(total_income_calc)}**")
 
 st.divider()
 
-# Step 3 Fields (પત્રક-૫ વસૂલાત વિગત)
-st.subheader("૪. વસૂલાત વિગત (પત્રક-૫: જી.એસ.ટી. અને ટેસ્ટીંગ ચાર્જ)")
-r1, r2, r3 = st.columns(3)
-with r1:
-    gst_val = st.number_input("જી.એસ.ટી. વસૂલાત:", value=0.0, step=10.0, format="%.2f")
-with r2:
-    # Default 1% of Total Expense rounded to nearest rupee
-    default_testing = round(expense_val * 0.01) if expense_val > 0 else 0.0
-    testing_val = st.number_input("ટેસ્ટીંગ ચાર્જ (૧%):", value=float(default_testing), step=10.0, format="%.2f")
-with r3:
-    total_recovery_val = gst_val + testing_val
-    st.metric("કુલ વસૂલાત (પત્રક-૫ કુલ)", format_gujarati_currency(total_recovery_val))
-
-st.divider()
-
 # Upload & Process Word Document
-st.subheader("૫. તમારી ઓડિટ રિપોર્ટ Word ફાઈલ (.docx) અપલોડ કરો")
+st.subheader("૪. તમારી ઓડિટ રિપોર્ટ Word ફાઈલ (.docx) અપલોડ કરો")
 word_file = st.file_uploader("તમારી Word ફાઈલ પસંદ કરો", type=["docx"])
 
 def replace_span_in_runs(p, start, end, replacement_text):
@@ -203,8 +230,7 @@ def update_word_document(doc_bytes, gp, taluka, dist, vals):
         (rf"(?<!\[)\[(?!\[)({num_pat})\](?!\])", vals["grant"]),
     ]
 
-    # 2. Exact template values in પત્રક-૨, પત્રક-૪, and પત્રક-૫ tables
-    # Maps the old template figures from your Dokpatal template to the new calculated figures
+    # 2. Template figures in પત્રક-૨ and પત્રક-૪ tables (પત્રક-૫ excluded)
     template_table_replacements = [
         ("૧૫,૧૭,૦૭૨.૦૦", vals["opening"]),
         ("૩૬,૧૮૬.૦૦", vals["interest"]),
@@ -214,9 +240,6 @@ def update_word_document(doc_bytes, gp, taluka, dist, vals):
         ("૧૩,૯૧,૩૬૧.૦૦", vals["expense"]),
         ("૧૩,૯૧,૩૬૧.૦", vals["expense_1dec"]),
         ("૧૫,૭૮,૬૩૮.૦૦", vals["closing"]),
-        ("૨૨,૦૪૫.૦૦", vals["gst"]),
-        ("૧૩,૯૧૪.૦૦", vals["testing"]),
-        ("૩૫,૯૫૯.૦૦", vals["total_recovery"]),
     ]
 
     def process_paragraph(p, is_table_cell=False):
@@ -234,7 +257,7 @@ def update_word_document(doc_bytes, gp, taluka, dist, vals):
         for pat, new_val in bracket_rules:
             apply_regex_group_replacement(p, pat, 1, new_val)
 
-        # Step 3: Table cells (પત્રક-૨, પત્રક-૪, પત્રક-૫)
+        # Step 3: Table cells (પત્રક-૨ and પત્રક-૪)
         if is_table_cell:
             for old_str, new_val in template_table_replacements:
                 apply_regex_group_replacement(p, rf"({re.escape(old_str)})", 1, new_val)
@@ -251,19 +274,3 @@ def update_word_document(doc_bytes, gp, taluka, dist, vals):
     for section in doc.sections:
         for p in section.header.paragraphs:
             process_paragraph(p, is_table_cell=False)
-        for p in section.footer.paragraphs:
-            process_paragraph(p, is_table_cell=False)
-
-    out = io.BytesIO()
-    doc.save(out)
-    return out.getvalue()
-
-if word_file and st.button("⚡ આખી Word ફાઈલ (પત્રક-૨, ૪, ૫ સહિત) અપડેટ કરો અને ડાઉનલોડ કરો"):
-    vals = {
-        "opening": format_gujarati_currency(opening_val),
-        "interest": format_gujarati_currency(interest_val),
-        "grant": format_gujarati_currency(grant_val),
-        "total_income": format_gujarati_currency(total_income_calc),
-        "grand_total": format_gujarati_currency(grand_total_val),
-        "expense": format_gujarati_currency(expense_val),
-        }
