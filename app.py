@@ -276,4 +276,105 @@ def update_word_document(doc_bytes, gp, taluka, dist, vals, para4_data=None):
     bracket_rules = [
         (rf"\(\(({num_pat})\)\)", vals["grand_total"]),
         (rf"\{{\{{({num_pat})\}}\}}", vals["expense"]),
-    ]
+    (rf"[\((num_{p}at)\)]", vals["closing"]),
+(rf"(?<!()((?!\()({num_pat})\)(?!))", vals["opening"]),
+(rf"(?<!{{){{(?!{{)({num_pat})}}(?!}})", vals["interest"]),
+(rf"(?<![)[(?!\()(num_{p}at)\)(?!])", vals["grant"]),
+]
+template_table_replacements = [
+("૧૫,૧૭,૦૭૨.૦૦", vals["opening"]),
+("૩૬,૧૮૬.૦૦", vals["interest"]),
+("૧૪,૧૬,૭૪૧.૦૦", vals["grant"]),
+("૧૪,૫૨,૯૨૭.૦૦", vals["total_income"]),
+("૨૯,૬૯,૯૯૯.૦૦", vals["grand_total"]),
+("૧૩,૯૧,૩૬૧.૦૦", vals["expense"]),
+("૧૩,૯૧,૩૬૧.૦", vals["expense_1dec"]),
+("૧૫,૭૮,૬૩૮.૦૦", vals["closing"]),
+]
+def process_paragraph(p, is_table_cell=False):
+if not p.runs:
+return
+if gp:
+apply_regex_group_replacement(p, r"(ગ્રામ\s*પંચાયત\s+)([^\s,।\n]+)", 2, gp)
+if taluka:
+apply_regex_group_replacement(p, r"(તાલુકો\s+)([^\s,।\n]+)", 2, taluka)
+if dist:
+apply_regex_group_replacement(p, r"([જજી]લ્લો\s+)([^\s,।\n]+)", 2, dist)
+for pat, new_val in bracket_rules:
+apply_regex_group_replacement(p, pat, 1, new_val)
+if is_table_cell:
+for old_str, new_val in template_table_replacements:
+apply_regex_group_replacement(p, rf"({re.escape(old_str)})", 1, new_val)
+for p in doc.paragraphs:
+process_paragraph(p, is_table_cell=False)
+for table in doc.tables:
+header_text = " ".join(c.text.strip() for c in table.rows[0].cells) if table.rows else ""
+is_para4_table = ("રોજમેળ" in header_text and "સ્વરાજ" in header_text)
+if is_para4_table and para4_data is not None:
+for row in table.rows[1:]:
+if len(row.cells) >= 4:
+label = row.cells[0].text.strip()
+key = None
+if "ઉઘડતી" in label or "ઉધડતી" in label:
+key = "opening"
+elif "વ્યાજ" in label:
+key = "interest"
+elif "ગ્રાન્ટ" in label:
+key = "grant"
+elif "કુલ" in label:
+key = "total"
+elif "ખર્ચ" in label:
+key = "expense"
+elif "બંધ" in label:
+key = "closing"
+if key:
+roj_val, eg_val = para4_data[key]
+diff_val = roj_val - eg_val
+set_cell_text_preserving_style(row.cells[1], format_gujarati_currency(roj_val))
+set_cell_text_preserving_style(row.cells[2], format_gujarati_currency(eg_val))
+set_cell_text_preserving_style(row.cells[3], format_gujarati_currency(diff_val))
+else:
+for row in table.rows:
+for cell in row.cells:
+for p in cell.paragraphs:
+process_paragraph(p, is_table_cell=True)
+for section in doc.sections:
+for p in section.header.paragraphs:
+process_paragraph(p, is_table_cell=False)
+for p in section.footer.paragraphs:
+process_paragraph(p, is_table_cell=False)
+out = io.BytesIO()
+doc.save(out)
+return out.getvalue()
+if word_file is not None:
+if st.button("⚡ Word ફાઈલ અપડેટ કરો અને ડાઉનલોડ કરો"):
+vals = {
+"opening": format_gujarati_currency(opening_val),
+"interest": format_gujarati_currency(interest_val),
+"grant": format_gujarati_currency(grant_val),
+"total_income": format_gujarati_currency(total_income_val),
+"grand_total": format_gujarati_currency(grand_total_val),
+"expense": format_gujarati_currency(expense_val),
+"expense_1dec": format_gujarati_currency(expense_val, decimals=1),
+"closing": format_gujarati_currency(closing_val),
+}
+para4_data = None
+if update_para4:
+para4_data = {
+"opening": (opening_val, eg_opening),
+"interest": (interest_val, eg_interest),
+"grant": (grant_val + other_income_val, eg_grant),
+"total": (grand_total_val, eg_total),
+"expense": (expense_val, eg_expense),
+"closing": (closing_val, eg_closing),
+}
+updated_docx = update_word_document(
+word_file.getvalue(), gp_val, taluka_val, dist_val, vals, para4_data
+)
+st.success("✅ ગ્રામ પંચાયત, તાલુકો, જિલ્લો, કુલ આવક અને બધા પત્રકો અપડેટ થઈ ગયા છે!")
+st.download_button(
+label=f"📥 {gp_val or 'Updated'}_Audit_Report.docx ડાઉનલોડ કરો",
+data=updated_docx,
+file_name=f"{gp_val or 'Updated'}_Audit_Report.docx",
+mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
