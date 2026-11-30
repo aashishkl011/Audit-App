@@ -2,7 +2,6 @@ import sys
 import os
 import subprocess
 
-# જરૂરી લાયબ્રેરીઓ આપોઆપ ઇન્સ્ટોલ કરવા માટે
 os.makedirs("/tmp/pkgs", exist_ok=True)
 sys.path.insert(0, "/tmp/pkgs")
 
@@ -33,10 +32,10 @@ def extract_details_from_pdf(pdf_bytes):
         if extracted:
             full_text += extracted + "\n"
 
-    # PDF માંથી ગ્રામ પંચાયત, તાલુકો અને જિલ્લો શોધવા માટે
-    gp_match = re.search(r"(?:ગૃપ\s*)?ગ્રામ\s*પંચાયત\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
-    taluka_match = re.search(r"તાલુકો\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
-    dist_match = re.search(r"[જજી]લ્લો\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
+    # ત્રણેય શબ્દોમાં PDF/OCR ના કોઈ પણ જોડાક્ષર કે નાની ભૂલ હોય તો પણ પકડવા માટે
+    gp_match = re.search(r"(?:ગૃપ\s*)?ગ્રામ\s*પં[^\s]{1,5}ત\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
+    taluka_match = re.search(r"તા[^\s]{1,4}ક[ોા]\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
+    dist_match = re.search(r"[જજી][^\s]{1,5}લ[ોા]\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
 
     gp = gp_match.group(1).strip() if gp_match else ""
     taluka = taluka_match.group(1).strip() if taluka_match else ""
@@ -54,7 +53,7 @@ if source_pdf:
         st.info("ℹ️ જો PDF સ્કેન કરેલો ફોટો હશે તો નીચેના ખાનામાં જાતે લખી શકો છો.")
     
     with st.expander("PDF માંથી વંચાયેલું લખાણ જુઓ"):
-        st.text(raw_text[:1000] if raw_text.strip() else "આ PDF માં ટેક્સ્ટ નથી (ફોટો/સ્કેન PDF છે).")
+        st.text(raw_text[:1000] if raw_text.strip() else "આ PDF માં ટેક્સ્ટ નથી.")
 
 st.divider()
 
@@ -79,15 +78,15 @@ def replace_panchayat_details_in_docx(doc_bytes, new_gp, new_taluka, new_dist):
 
     def update_paragraph(p):
         text = p.text
-        if not any(k in text for k in ["ગ્રામ પંચાયત", "તાલુકો", "જિલ્લો", "જીલ્લો"]):
+        if not any(k in text for k in ["ગ્રામ", "તાલુકો", "તાલુકા", "જિલ્લો", "જીલ્લો", "જિલ્લા"]):
             return
 
         if new_gp:
-            text = re.sub(r"(ગ્રામ\s*પંચાયત\s+)([^\s,।\n]+)", rf"\g<1>{new_gp}", text)
+            text = re.sub(r"(ગ્રામ\s*પં[^\s]{1,5}ત\s+)([^\s,।\n]+)", rf"\g<1>{new_gp}", text)
         if new_taluka:
-            text = re.sub(r"(તાલુકો\s+)([^\s,।\n]+)", rf"\g<1>{new_taluka}", text)
+            text = re.sub(r"(તા[^\s]{1,4}ક[ોા]\s+)([^\s,।\n]+)", rf"\g<1>{new_taluka}", text)
         if new_dist:
-            text = re.sub(r"([જજી]લ્લો\s+)([^\s,।\n]+)", rf"\g<1>{new_dist}", text)
+            text = re.sub(r"([જજી][^\s]{1,5}લ[ોા]\s+)([^\s,।\n]+)", rf"\g<1>{new_dist}", text)
 
         p.text = text
 
