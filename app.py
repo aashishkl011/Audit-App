@@ -72,10 +72,10 @@ def extract_details_from_pdf(pdf_bytes):
 
     # Step 2: Flexible Amount Extractor (handles Gujarati typos, OCR quirks, English, and short forms)
     def find_amount(label_regex):
-        m = re.search(label_regex + r"[^\d૦-૯\n]{0,35}([\d૦-૯,]+(?:\.\d{1,2})?)", full_text, re.IGNORECASE)
+        m = re.search(label_regex + r"[^\d૦-૯\n]{0,40}([\d૦-૯,]+(?:\.\d{1,2})?)", full_text, re.IGNORECASE)
         return to_float(m.group(1)) if m else 0.0
 
-    # Matches: ઉઘડતી સિલક, ઉધડતી સીલક, ઉ.સિ., ઉ.સી., Opening Balance, Ughadati Silak, O.B.
+    # Matches: ઉઘડતી સિલક, ઉધડતી સીલક, ઉ.સિ., Opening Balance, Ughadati Silak, O.B.
     opening_pat = (
         r"(?:"
         r"ઉ[ઘધ][ડદ]તી\s*[સસી]ી?લક|"
@@ -87,21 +87,21 @@ def extract_details_from_pdf(pdf_bytes):
     )
     opening_bal = find_amount(opening_pat)
 
-    # Matches: વ્યાજ, બેંક વ્યાજ, Interest
-    interest_pat = r"(?:વ્યાજ|interest)"
+    # Matches: વ્યાજ, બેંક વ્યાજ, બેન્ક વ્યાજ, વ્યાજની આવક, Interest
+    interest_pat = r"(?:(?:બે[ંન્]ક\s*)?વ્યાજ(?:\s*ની\s*આવક|\s*આવક|\s*જમા)?|bank\s*interest|interest)"
     interest = find_amount(interest_pat)
+
+    # Matches: કુલ આવક, Total Income
+    total_income_pat = r"(?:કુલ\s*આવક|total\s*income|total\s*receipt)"
+    total_income_pdf = find_amount(total_income_pat)
 
     # Matches: ગ્રાન્ટ, અનુદાન, Grant
     grant_pat = r"(?:ગ્રાન્ટ|અનુદાન|grant)"
     grant = find_amount(grant_pat)
-
-    # Matches: કુલ આવક, Total Income (fallback to calculate Grant if Grant isn't explicitly written)
-    total_income_pat = r"(?:કુલ\s*આવક|total\s*income|total\s*receipt)"
-    total_income_pdf = find_amount(total_income_pat)
     if grant == 0.0 and total_income_pdf > 0.0:
         grant = max(0.0, total_income_pdf - interest)
 
-    # Matches: કુલ ખર્ચ, ખર્ચ, Total Expense
+    # Matches: કુલ ખર્ચ, Total Expense
     expense_pat = r"(?:કુલ\s*ખર્ચ|total\s*exp(?:ense|enditure)?)"
     total_exp = find_amount(expense_pat)
 
@@ -124,6 +124,7 @@ def extract_details_from_pdf(pdf_bytes):
         "opening": opening_bal,
         "interest": interest,
         "grant": grant,
+        "total_income_pdf": total_income_pdf,
         "expense": total_exp,
         "closing_pdf": closing_pdf,
         "raw_text": full_text
@@ -136,7 +137,7 @@ source_pdf = st.file_uploader("વાર્ષિક સરવૈયુ PDF પ�
 extracted = {
     "gp": "", "taluka": "", "dist": "",
     "opening": 0.0, "interest": 0.0, "grant": 0.0,
-    "expense": 0.0, "closing_pdf": 0.0, "raw_text": ""
+    "total_income_pdf": 0.0, "expense": 0.0, "closing_pdf": 0.0, "raw_text": ""
 }
 
 if source_pdf:
@@ -166,8 +167,15 @@ with col_a:
     opening_val = st.number_input("ઉઘડતી સિલક ( ):", value=extracted["opening"], step=100.0, format="%.2f")
 with col_b:
     interest_val = st.number_input("વ્યાજ { }:", value=extracted["interest"], step=10.0, format="%.2f")
+
+# If Total Income was read from PDF and Grant wasn't separate, auto-adjust Grant when Interest changes
+auto_grant = (
+    max(0.0, extracted["total_income_pdf"] - interest_val)
+    if (extracted["total_income_pdf"] > 0 and extracted["grant"] == max(0.0, extracted["total_income_pdf"] - extracted["interest"]))
+    else extracted["grant"]
+)
 with col_c:
-    grant_val = st.number_input("ગ્રાન્ટ [ ]:", value=extracted["grant"], step=100.0, format="%.2f")
+    grant_val = st.number_input("ગ્રાન્ટ []:", value=auto_grant, step=100.0, format="%.2f")
 
 total_income_calc = interest_val + grant_val
 grand_total_calc = opening_val + total_income_calc
@@ -180,7 +188,7 @@ with col_e:
 
 closing_default = (grand_total_val - expense_val) if (grand_total_val > 0 or expense_val > 0) else extracted["closing_pdf"]
 with col_f:
-    closing_val = st.number_input("બંધ સિલક [[ ]]:", value=closing_default, step=100.0, format="%.2f")
+    closing_val = st.number_input("બંધ સિલક [[]]:", value=closing_default, step=100.0, format="%.2f")
 
 st.caption(f"કુલ આવક (વ્યાજ + ગ્રાન્ટ) આપોઆપ ગણાયેલ: **{format_gujarati_currency(total_income_calc)}**")
 
@@ -261,16 +269,3 @@ def update_word_document(doc_bytes, gp, taluka, dist, vals):
         if is_table_cell:
             for old_str, new_val in template_table_replacements:
                 apply_regex_group_replacement(p, rf"({re.escape(old_str)})", 1, new_val)
-
-    for p in doc.paragraphs:
-        process_paragraph(p, is_table_cell=False)
-
-    for table in doc.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                for p in cell.paragraphs:
-                    process_paragraph(p, is_table_cell=True)
-
-    for section in doc.sections:
-        for p in section.header.paragraphs:
-            process_paragraph(p, is_table_cell=False)
