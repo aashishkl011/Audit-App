@@ -147,20 +147,24 @@ def build_docx(doc_bytes, gp, tk, ds, v, p4):
         ("૧૩,૯૧,૩૬૧.૦", v["exp1"]), ("૧૫,૭૮,૬૩૮.૦૦", v["cl"]),
     ]
 
-    # Matches ONLY જિલ્લો / જીલ્લો (including non-breaking spaces \u00a0 or ZWJ/ZWNJ), never જિલ્લા / જીલ્લા
     sp = r"[\s\u00a0\u200b-\u200d]"
+    # ફક્ત "જિલ્લો" અથવા "જીલ્લો" પછીનો શબ્દ જ બદલશે (જિલ્લા કે કલેકટરશ્રીને નહીં અડે)
     jillo_pat = rf"([જજી]િલ[\u0acd\u200c\u200d]*લો{sp}*[:\-–]?{sp}*)([^\s\u00a0,।\n]+)"
 
     def proc(p, in_t=False):
         if not p.runs: return
-        if gp: sub_r(p, rf"((?:ગૃપ{sp}*)?ગ્રામ{sp}*પં[^\s\u00a0]{{1,5}}ત{sp}*[:\-–]?{sp}*)([^\s\u00a0,।\n]+)", 2, gp)
-        if tk: sub_r(p, rf"(તા[^\s\u00a0]{{1,4}}ક[ોાે]{sp}*[:\-–]?{sp}*)([^\s\u00a0,।\n]+)", 2, tk)
+        if gp:
+            sub_r(p, rf"((?:ગૃપ{sp}*)?ગ્રામ{sp}*પં[^\s\u00a0]{{1,5}}ત{sp}*[:\-–]?{sp}*)([^\s\u00a0,।\n]+)", 2, gp)
+        if tk:
+            # ફક્ત "તાલુકો" પછીનો શબ્દ જ બદલશે ("તાલુકા વિકાસ અધિકારીશ્રી" ને નહીં અડે)
+            sub_r(p, rf"(તાલુકો{sp}*[:\-–]?{sp}*)([^\s\u00a0,।\n]+)", 2, tk)
         if ds:
             sub_r(p, jillo_pat, 2, ds)
-            sub_r(p, rf"(કલેકટરશ્રી{sp}*,{sp}*)([^\s\u00a0,।\n]+)", 2, ds)
-        for pat, val in br: sub_r(p, pat, 1, val)
+        for pat, val in br:
+            sub_r(p, pat, 1, val)
         if in_t:
-            for o, val in tv: sub_r(p, rf"({re.escape(o)})", 1, val)
+            for o, val in tv:
+                sub_r(p, rf"({re.escape(o)})", 1, val)
 
     for p in doc.paragraphs: proc(p, False)
     for t in doc.tables:
