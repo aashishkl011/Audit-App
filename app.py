@@ -80,13 +80,13 @@ op_val = a1.number_input("ઉઘડતી સિલક ( ):", value=d["op"], ste
 intr_val = a2.number_input("વ્યાજ { }:", value=d["intr"], step=10.0, format="%.2f")
 oth_val = a3.number_input("અન્ય આવક:", value=0.0, step=10.0, format="%.2f")
 def_gr = round(d["ti"] - intr_val - oth_val, 2) if (d["ti"] > 0 and (intr_val + oth_val) <= d["ti"]) else d["gr"]
-gr_val = a4.number_input("ગ્રાન્ટ [ ]:", value=def_gr, step=100.0, format="%.2f")
+gr_val = a4.number_input("ગ્રાન્ટ:", value=def_gr, step=100.0, format="%.2f")
 
 b1, b2, b3, b4 = st.columns(4)
 ti_val = b1.number_input("કુલ આવક (ગ્રાન્ટ+વ્યાજ+અન્ય):", value=intr_val + gr_val + oth_val, step=100.0, format="%.2f")
 gt_val = b2.number_input("કુલ એકંદરે (( )):", value=op_val + ti_val, step=100.0, format="%.2f")
 exp_val = b3.number_input("કુલ ખર્ચ {{ }}:", value=d["exp"], step=100.0, format="%.2f")
-cl_val = b4.number_input("બંધ સિલક [[ ]]:", value=(gt_val - exp_val) if (gt_val > 0 or exp_val > 0) else d["cl"], step=100.0, format="%.2f")
+cl_val = b4.number_input("બંધ સિલક []:", value=(gt_val - exp_val) if (gt_val > 0 or exp_val > 0) else d["cl"], step=100.0, format="%.2f")
 
 st.subheader("૪. ફકરા નં. ૪ ટેબલ (ઈ-ગ્રામ સ્વરાજ કેશબુક મુજબ)")
 use_p4 = st.checkbox("ફકરા નં. ૪ નું તફાવત પત્રક અપડેટ કરો", value=True)
@@ -116,7 +116,8 @@ def rep_span(p, s, e, txt):
 def sub_r(p, pat, grp, txt):
     full = "".join(r.text for r in p.runs)
     for m in reversed(list(re.finditer(pat, full))):
-        rep_span(p, m.span(grp)[0], m.span(grp)[1], txt)
+        s, e = m.span(grp)
+        rep_span(p, s, e, txt)
 
 def set_cell(cell, txt):
     if not cell.paragraphs:
@@ -149,7 +150,8 @@ def build_docx(doc_bytes, gp, tk, ds, v, p4):
         if gp: sub_r(p, r"((?:ગૃપ\s*)?ગ્રામ\s*પં[^\s]{1,5}ત\s*[:\-–]?\s*)([^\s,।\n]+)", 2, gp)
         if tk: sub_r(p, r"(તા[^\s]{1,4}ક[ોાે]\s*[:\-–]?\s*)([^\s,।\n]+)", 2, tk)
         if ds:
-            sub_r(p, r"([જજી][^\s]{1,5}લ[ોાે]\s*[:\-–]?\s*)([^\s,।\n]+)", 2, ds)
+            # Strictly matches ONLY "જિલ્લો" or "જીલ્લો" (ending in ો), ignoring "જિલ્લા"
+            sub_r(p, r"([જજી]લ્લો\s*[:\-–]?\s*)([^\s,।\n]+)", 2, ds)
             sub_r(p, r"(કલેકટરશ્રી\s*,\s*)([^\s,।\n]+)", 2, ds)
         for pat, val in br: sub_r(p, pat, 1, val)
         if in_t:
