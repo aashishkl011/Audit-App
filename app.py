@@ -6,7 +6,6 @@ for pkg, mod in [
     ("python-docx", "docx"),
     ("pypdf", "pypdf"),
     ("beautifulsoup4", "bs4"),
-    ("google-transliteration-api", "google.transliteration"),
 ]:
     try:
         __import__(mod)
@@ -44,7 +43,7 @@ b1, b2, b3, b4 = st.columns(4)
 ti_val = b1.number_input("કુલ આવક (ગ્રાન્ટ+વ્યાજ+અન્ય):", value=intr_val + gr_val + oth_val, step=100.0, format="%.2f")
 gt_val = b2.number_input("કુલ એકંદરે (( )):", value=op_val + ti_val, step=100.0, format="%.2f")
 exp_val = b3.number_input("કુલ ખર્ચ {{ }}:", value=d["exp"], step=100.0, format="%.2f")
-cl_val = b4.number_input("બંધ સિલક:", value=(gt_val - exp_val) if (gt_val > 0 or exp_val > 0) else d["cl"], step=100.0, format="%.2f")
+cl_val = b4.number_input("બંધ સિલક []:", value=(gt_val - exp_val) if (gt_val > 0 or exp_val > 0) else d["cl"], step=100.0, format="%.2f")
 
 st.subheader("૪. ઈ-ગ્રામ સ્વરાજ વેબસાઈટ પરથી વિગત લાવો (Step 3)")
 egram_url = st.text_input(
