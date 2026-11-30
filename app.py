@@ -1,17 +1,19 @@
-import subprocess
 import sys
+import os
+import subprocess
 
-# Auto-install missing libraries if Streamlit Cloud skipped requirements.txt
-for pkg, mod in [("google-genai", "google.genai"), ("python-docx", "docx"), ("Pillow", "PIL")]:
-    try:
-        __import__(mod)
-    except ImportError:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", pkg])
+# Safe user-space install if python-docx isn't installed yet
+os.makedirs("/tmp/pkgs", exist_ok=True)
+sys.path.insert(0, "/tmp/pkgs")
+try:
+    from docx import Document
+except ImportError:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "--target=/tmp/pkgs", "python-docx"])
+    from docx import Document
 
 import streamlit as st
-from google import genai
-from google.genai import types
-from docx import Document
+import urllib.request
+import base64
 import json
 import re
 import io
@@ -26,14 +28,34 @@ api_key = st.text_input("🔑 તમારી Free Gemini API Key અહીં �
 st.subheader("૧. માહિતી વાળી PDF અથવા ફોટો અપલોડ કરો")
 source_file = st.file_uploader("વાર્ષિક સરવૈયુ PDF અથવા ફોટો પસંદ કરો", type=["pdf", "jpg", "jpeg", "png"])
 
+def call_gemini_rest(api_key, file_bytes, mime_type, prompt_text):
+    url = f"https://googleapis.com{api_key}"
+    b64_data = base64.b64encode(file_bytes).decode("utf-8")
+    payload = {
+        "contents": [{
+            "parts": [
+                {"inline_data": {"mime_type": mime_type, "data": b64_data}},
+                {"text": prompt_text}
+            ]
+        }],
+        "generationConfig": {
+            "response_mime_type": "application/json"
+        }
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        result = json.loads(resp.read().decode("utf-8"))
+        return result["candidates"][0]["content"]["parts"][0]["text"]
+
 if source_file and api_key:
     if st.button("🤖 AI વડે ગ્રામ પંચાયત, તાલુકો અને જિલ્લો શોધો"):
         with st.spinner("ફાઈલ વાંચીને ઈન્ટરનેટ/AI પરથી તાલુકો અને જિલ્લો શોધી રહ્યા છીએ..."):
             try:
-                client = genai.Client(api_key=api_key)
-                file_bytes = source_file.getvalue()
-                mime_type = source_file.type
-
                 prompt = """
                 You are an expert Gujarat Gram Panchayat Audit assistant.
                 Look at this document/image carefully.
@@ -48,19 +70,8 @@ if source_file and api_key:
                     "district": "ફક્ત જિલ્લાનું નામ (દા.ત. ડાંગ)"
                 }
                 """
-
-                response = client.models.generate_content(
-                    model="gemini-2.5-flash",
-                    contents=[
-                        types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
-                        prompt
-                    ],
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json"
-                    )
-                )
-
-                data = json.loads(response.text)
+                raw_json = call_gemini_rest(api_key.strip(), source_file.getvalue(), source_file.type, prompt)
+                data = json.loads(raw_json)
                 st.session_state["gp"] = data.get("gram_panchayat", "")
                 st.session_state["taluka"] = data.get("taluka", "")
                 st.session_state["district"] = data.get("district", "")
