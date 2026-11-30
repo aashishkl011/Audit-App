@@ -18,6 +18,7 @@ import base64
 import json
 import re
 import io
+import time
 
 st.set_page_config(page_title="Audit Report Auto-Filler", page_icon="📄", layout="centered")
 st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Step 1: ગ્રામ પંચાયત, તાલુકો, જિલ્લો)")
@@ -46,8 +47,13 @@ def call_gemini_rest(api_key, file_bytes, mime_type, prompt_text):
         }
     }
     
-    # અલગ-અલગ મોડેલ વારાફરતી ચેક કરશે જેથી 404 એરર ન આવે
-    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest", "gemini-1.5-flash"]
+    # જો એક મોડેલ વ્યસ્ત (503) હોય તો તરત જ બીજું મોડેલ ટ્રાય કરશે
+    models_to_try = [
+        "gemini-2.0-flash",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash-lite",
+        "gemini-flash-latest"
+    ]
     last_error = None
     
     for model_name in models_to_try:
@@ -59,18 +65,23 @@ def call_gemini_rest(api_key, file_bytes, mime_type, prompt_text):
             method="POST"
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=90) as resp:
                 result = json.loads(resp.read().decode("utf-8"))
                 return result["candidates"][0]["content"]["parts"][0]["text"]
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="ignore")
             last_error = f"HTTP {e.code}: {err_body}"
-            if e.code == 404:
-                continue  # બીજું મોડેલ ટ્રાય કરશે
+            # 404 (ન મળ્યું), 503 (સર્વર વ્યસ્ત), 429 (લિમિટ) હોય તો આગળનું મોડેલ વાપરશે
+            if e.code in (404, 503, 429, 500):
+                time.sleep(1)
+                continue
             else:
                 raise Exception(last_error)
+        except Exception as e:
+            last_error = str(e)
+            continue
                 
-    raise Exception(last_error or "કોઈ મોડેલ મળ્યું નહીં.")
+    raise Exception(last_error or "બધા સર્વર વ્યસ્ત છે, ૧૦ સેકન્ડ પછી ફરી પ્રયત્ન કરો.")
 
 def search_internet_for_location(gp_name):
     """ઈન્ટરનેટ (OpenStreetMap) પરથી ગામ/ગ્રામ પંચાયતનો તાલુકો અને જિલ્લો શોધવા માટે"""
@@ -80,10 +91,10 @@ def search_internet_for_location(gp_name):
         dom = "openstreetmap.org"
         url = f"https://{sub}.{dom}/search?q={query}&format=json&addressdetails=1&limit=1&accept-language=gu"
         req = urllib.request.Request(url, headers={"User-Agent": "GujaratAuditHelper/1.0"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             if data:
-                addr = data.get("address", {})
+                addr = data[0].get("address", {})
                 taluka = addr.get("county") or addr.get("suburb") or addr.get("town") or ""
                 district = addr.get("state_district") or addr.get("city") or ""
                 taluka = taluka.replace("તાલુકો", "").replace("Taluka", "").strip()
