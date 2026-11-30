@@ -88,13 +88,13 @@ op_val = a1.number_input("ઉઘડતી સિલક ( ):", value=data["op"], 
 intr_val = a2.number_input("વ્યાજ { }:", value=data["intr"], step=10.0, format="%.2f")
 oth_val = a3.number_input("અન્ય આવક:", value=0.0, step=10.0, format="%.2f")
 def_gr = round(data["tot_inc"] - intr_val - oth_val, 2) if (data["tot_inc"] > 0 and (intr_val + oth_val) <= data["tot_inc"]) else data["gr"]
-gr_val = a4.number_input("ગ્રાન્ટ []:", value=def_gr, step=100.0, format="%.2f")
+gr_val = a4.number_input("ગ્રાન્ટ:", value=def_gr, step=100.0, format="%.2f")
 
 b1, b2, b3, b4 = st.columns(4)
 tot_inc_val = b1.number_input("કુલ આવક (ગ્રાન્ટ+વ્યાજ+અન્ય):", value=intr_val + gr_val + oth_val, step=100.0, format="%.2f")
 gt_val = b2.number_input("કુલ એકંદરે (( )):", value=op_val + tot_inc_val, step=100.0, format="%.2f")
 exp_val = b3.number_input("કુલ ખર્ચ {{ }}:", value=data["exp"], step=100.0, format="%.2f")
-cl_val = b4.number_input("બંધ સિલક [[]]:", value=(gt_val - exp_val) if (gt_val > 0 or exp_val > 0) else data["cl"], step=100.0, format="%.2f")
+cl_val = b4.number_input("બંધ સિલક []:", value=(gt_val - exp_val) if (gt_val > 0 or exp_val > 0) else data["cl"], step=100.0, format="%.2f")
 
 st.subheader("૪. ફકરા નં. ૪ ટેબલ (ઈ-ગ્રામ સ્વરાજ કેશબુક મુજબ)")
 use_p4 = st.checkbox("ફકરા નં. ૪ નું તફાવત પત્રક અપડેટ કરો", value=True)
@@ -163,9 +163,17 @@ def build_docx(doc_bytes, gp, tk, ds, v, p4):
     def proc_p(p, in_tbl=False):
         if not p.runs:
             return
-        if gp: sub_runs(p, r"(ગ્રામ\s*પંચાયત\s+)([^\s,।\n]+)", 2, gp)
-        if tk: sub_runs(p, r"(તાલુકો\s+)([^\s,।\n]+)", 2, tk)
-        if ds: sub_runs(p, r"([જજી]લ્લો\s+)([^\s,।\n]+)", 2, ds)
+        # Matches Gram Panchayat regardless of spelling/OCR variations
+        if gp:
+            sub_runs(p, r"((?:ગૃપ\s*)?ગ્રામ\s*પં[^\s]{1,5}ત\s*[:\-–]?\s*)([^\s,।\n]+)", 2, gp)
+        # Matches Taluka regardless of spelling/grammar (તાલુકો, તાલુકા, તાલુકે)
+        if tk:
+            sub_runs(p, r"(તા[^\s]{1,4}ક[ોાે]\s*[:\-–]?\s*)([^\s,।\n]+)", 2, tk)
+        # Matches District regardless of spelling/grammar (જિલ્લો, જીલ્લો, જિલ્લા, જીલ્લા, જિ૪લો)
+        # Replaces ONLY the word immediately after it, keeping 'ને' / 'નો' / etc. untouched
+        if ds:
+            sub_runs(p, r"([જજી][^\s]{1,5}લ[ોાે]\s*[:\-–]?\s*)([^\s,।\n]+)", 2, ds)
+            sub_runs(p, r"(કલેકટરશ્રી\s*,\s*)([^\s,।\n]+)", 2, ds)
         for pat, val in brackets:
             sub_runs(p, pat, 1, val)
         if in_tbl:
@@ -192,8 +200,10 @@ def build_docx(doc_bytes, gp, tk, ds, v, p4):
                     for p in c.paragraphs:
                         proc_p(p, True)
     for s in doc.sections:
-        for p in s.header.paragraphs: proc_p(p, False)
-        for p in s.footer.paragraphs: proc_p(p, False)
+        for p in s.header.paragraphs:
+            proc_p(p, False)
+        for p in s.footer.paragraphs:
+            proc_p(p, False)
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue()
@@ -207,5 +217,3 @@ if word_file is not None:
               "tot": (gt_val, eg_tot), "exp": (exp_val, eg_exp), "cl": (cl_val, eg_cl)} if use_p4 else None
         res_bytes = build_docx(word_file.getvalue(), gp_val, tk_val, ds_val, v, p4)
         st.success("✅ ફાઈલ તૈયાર છે!")
-        st.download_button("📥 Word ફાઈલ ડાઉનલોડ કરો", res_bytes, f"{gp_val or 'Updated'}_Audit_Report.docx",
-                           "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
