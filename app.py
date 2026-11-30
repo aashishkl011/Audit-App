@@ -32,9 +32,8 @@ def extract_details_from_pdf(pdf_bytes):
         if extracted:
             full_text += extracted + "\n"
 
-    # ત્રણેય શબ્દોમાં PDF/OCR ના કોઈ પણ જોડાક્ષર કે નાની ભૂલ હોય તો પણ પકડવા માટે
-    gp_match = re.search(r"(?:ગૃપ\s*)?ગ્રામ\s*પં[^\s]{1,5}ત\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
-    taluka_match = re.search(r"તા[^\s]{1,4}ક[ોા]\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
+    gp_match = re.search(r"(?:ગૃપ\s*)?ગ્રામ\s*પંચાયત\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
+    taluka_match = re.search(r"તાલુકો\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
     dist_match = re.search(r"[જજી][^\s]{1,5}લ[ોા]\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
 
     gp = gp_match.group(1).strip() if gp_match else ""
@@ -50,10 +49,7 @@ if source_pdf:
     if gp_auto or taluka_auto or dist_auto:
         st.success("✅ PDF માંથી વિગતો મળી ગઈ છે!")
     else:
-        st.info("ℹ️ જો PDF સ્કેન કરેલો ફોટો હશે તો નીચેના ખાનામાં જાતે લખી શકો છો.")
-    
-    with st.expander("PDF માંથી વંચાયેલું લખાણ જુઓ"):
-        st.text(raw_text[:1000] if raw_text.strip() else "આ PDF માં ટેક્સ્ટ નથી.")
+        st.info("ℹ️ નીચેના ખાનામાં વિગત ચકાસો.")
 
 st.divider()
 
@@ -69,9 +65,39 @@ with col3:
 
 st.divider()
 
-# ૩. Word ફાઈલમાં બધી જગ્યાએ નામ બદલો
+# ૩. Word ફાઈલમાં ફોર્મેટિંગ અને કલર જાળવીને નામ બદલો
 st.subheader("૩. તમારી ઓડિટ રિપોર્ટ Word ફાઈલ (.docx) અપલોડ કરો")
 word_file = st.file_uploader("તમારી Word ફાઈલ પસંદ કરો", type=["docx"])
+
+def replace_preserving_formatting(p, pattern, replacement_word):
+    """કલર, ફોન્ટ સાઈઝ અને Page Break જાળવી રાખીને ફક્ત ચોક્કસ શબ્દ બદલવા માટે"""
+    full_text = "".join(run.text for run in p.runs)
+    matches = list(re.finditer(pattern, full_text))
+    if not matches:
+        return
+
+    # પાછળથી આગળ તરફ બદલીશું જેથી અક્ષરોની જગ્યા (index) ન ખસે
+    for m in reversed(matches):
+        start, end = m.span(2)  # ફક્ત નામ વાળો ભાગ (group 2)
+        curr_pos = 0
+        for run in p.runs:
+            run_len = len(run.text)
+            run_start = curr_pos
+            run_end = curr_pos + run_len
+            curr_pos = run_end
+
+            if run_end <= start or run_start >= end:
+                continue
+
+            local_start = max(0, start - run_start)
+            local_end = min(run_len, end - run_start)
+
+            if run_start <= start:
+                # પહેલા run માં નવું નામ મૂકો
+                run.text = run.text[:local_start] + replacement_word + run.text[local_end:]
+            else:
+                # જો જૂનું નામ બીજા run સુધી લંબાયેલું હોય તો તે ભાગ કાઢી નાખો
+                run.text = run.text[:local_start] + run.text[local_end:]
 
 def replace_panchayat_details_in_docx(doc_bytes, new_gp, new_taluka, new_dist):
     doc = Document(io.BytesIO(doc_bytes))
@@ -82,13 +108,11 @@ def replace_panchayat_details_in_docx(doc_bytes, new_gp, new_taluka, new_dist):
             return
 
         if new_gp:
-            text = re.sub(r"(ગ્રામ\s*પં[^\s]{1,5}ત\s+)([^\s,।\n]+)", rf"\g<1>{new_gp}", text)
+            replace_preserving_formatting(p, r"(ગ્રામ\s*પંચાયત\s+)([^\s,।\n]+)", new_gp)
         if new_taluka:
-            text = re.sub(r"(તા[^\s]{1,4}ક[ોા]\s+)([^\s,।\n]+)", rf"\g<1>{new_taluka}", text)
+            replace_preserving_formatting(p, r"(તાલુકો\s+)([^\s,।\n]+)", new_taluka)
         if new_dist:
-            text = re.sub(r"([જજી][^\s]{1,5}લ[ોા]\s+)([^\s,।\n]+)", rf"\g<1>{new_dist}", text)
-
-        p.text = text
+            replace_preserving_formatting(p, r"([જજી]લ્લો\s+)([^\s,।\n]+)", new_dist)
 
     for p in doc.paragraphs:
         update_paragraph(p)
@@ -116,7 +140,7 @@ if word_file and st.button("⚡ Word ફાઈલમાં બધી જગ્�
         updated_docx = replace_panchayat_details_in_docx(
             word_file.getvalue(), gp_val, taluka_val, dist_val
         )
-        st.success(f"✅ ફાઈલમાં બધી જગ્યાએ 'ગ્રામ પંચાયત {gp_val}, તાલુકો {taluka_val}, જિલ્લો {dist_val}' બદલાઈ ગયું છે!")
+        st.success(f"✅ ફાઈલમાં ફોર્મેટિંગ જાળવીને બધી જગ્યાએ 'ગ્રામ પંચાયત {gp_val}, તાલુકો {taluka_val}, જિલ્લો {dist_val}' બદલાઈ ગયું છે!")
         st.download_button(
             label=f"📥 {gp_val}_Audit_Report.docx ડાઉનલોડ કરો",
             data=updated_docx,
