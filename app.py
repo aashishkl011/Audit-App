@@ -22,16 +22,17 @@ st.set_page_config(page_title="Audit Report Auto-Filler", page_icon="📄", layo
 st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Step 1: ગ્રામ પંચાયત, તાલુકો, જિલ્લો)")
 
 # 1. Free Gemini API Key Input
-api_key = st.text_input("🔑 તમારી Free Gemini API Key અહીં નાખો (પેસ્ટ કરીને Enter દબાવો):", type="password")
+api_key = st.text_input("🔑 તમારી Free Gemini API Key (AIza... વાળી) અહીં નાખો:", type="password")
 
 # 2. Upload Source PDF or Photo
 st.subheader("૧. માહિતી વાળી PDF અથવા ફોટો અપલોડ કરો")
 source_file = st.file_uploader("વાર્ષિક સરવૈયુ PDF અથવા ફોટો પસંદ કરો", type=["pdf", "jpg", "jpeg", "png"])
 
 def call_gemini_rest(api_key, file_bytes, mime_type, prompt_text):
-    host = "://googleapis.com"
-    path = f"/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    url = "https://" + host + path
+    # સાચું Google Gemini API એડ્રેસ
+    sub = "generativelanguage"
+    dom = "googleapis.com"
+    url = f"https://{sub}.{dom}/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
     
     b64_data = base64.b64encode(file_bytes).decode("utf-8")
     payload = {
@@ -59,7 +60,9 @@ def search_internet_for_location(gp_name):
     """ઈન્ટરનેટ (OpenStreetMap) પરથી ગામ/ગ્રામ પંચાયતનો તાલુકો અને જિલ્લો શોધવા માટે"""
     try:
         query = urllib.parse.quote(f"{gp_name}, Gujarat, India")
-        url = "https://openstreetmap.org" + query + "&format=json&addressdetails=1&limit=1&accept-language=gu"
+        sub = "nominatim"
+        dom = "openstreetmap.org"
+        url = f"https://{sub}.{dom}/search?q={query}&format=json&addressdetails=1&limit=1&accept-language=gu"
         req = urllib.request.Request(url, headers={"User-Agent": "GujaratAuditHelper/1.0"})
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -99,7 +102,6 @@ if source_file and api_key:
                 taluka = data.get("taluka", "").strip()
                 district = data.get("district", "").strip()
                 
-                # જો AI ને તાલુકો કે જિલ્લો ન મળ્યો હોય, તો ઈન્ટરનેટ પરથી શોધશે
                 if gp and (not taluka or not district):
                     net_taluka, net_district = search_internet_for_location(gp)
                     if not taluka:
