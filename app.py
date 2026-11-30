@@ -147,14 +147,17 @@ def build_docx(doc_bytes, gp, tk, ds, v, p4):
         ("૧૩,૯૧,૩૬૧.૦", v["exp1"]), ("૧૫,૭૮,૬૩૮.૦૦", v["cl"]),
     ]
 
+    # Matches ONLY જિલ્લો / જીલ્લો (including non-breaking spaces \u00a0 or ZWJ/ZWNJ), never જિલ્લા / જીલ્લા
+    sp = r"[\s\u00a0\u200b-\u200d]"
+    jillo_pat = rf"([જજી]િલ[\u0acd\u200c\u200d]*લો{sp}*[:\-–]?{sp}*)([^\s\u00a0,।\n]+)"
+
     def proc(p, in_t=False):
         if not p.runs: return
-        if gp: sub_r(p, r"((?:ગૃપ\s*)?ગ્રામ\s*પં[^\s]{1,5}ત\s*[:\-–]?\s*)([^\s,।\n]+)", 2, gp)
-        if tk: sub_r(p, r"(તા[^\s]{1,4}ક[ોાે]\s*[:\-–]?\s*)([^\s,।\n]+)", 2, tk)
+        if gp: sub_r(p, rf"((?:ગૃપ{sp}*)?ગ્રામ{sp}*પં[^\s\u00a0]{{1,5}}ત{sp}*[:\-–]?{sp}*)([^\s\u00a0,।\n]+)", 2, gp)
+        if tk: sub_r(p, rf"(તા[^\s\u00a0]{{1,4}}ક[ોાે]{sp}*[:\-–]?{sp}*)([^\s\u00a0,।\n]+)", 2, tk)
         if ds:
-            # Strictly matches ONLY "જિલ્લો" or "જીલ્લો" (never "જિલ્લા" or "જીલ્લા")
-            sub_r(p, r"([જજી]લ્લો\s*[:\-–]?\s*)([^\s,।\n]+)", 2, ds)
-            sub_r(p, r"(કલેકટરશ્રી\s*,\s*)([^\s,।\n]+)", 2, ds)
+            sub_r(p, jillo_pat, 2, ds)
+            sub_r(p, rf"(કલેકટરશ્રી{sp}*,{sp}*)([^\s\u00a0,।\n]+)", 2, ds)
         for pat, val in br: sub_r(p, pat, 1, val)
         if in_t:
             for o, val in tv: sub_r(p, rf"({re.escape(o)})", 1, val)
