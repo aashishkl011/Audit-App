@@ -2,164 +2,75 @@ import sys
 import os
 import subprocess
 
+# જરૂરી લાયબ્રેરીઓ આપોઆપ ઇન્સ્ટોલ કરવા માટે
 os.makedirs("/tmp/pkgs", exist_ok=True)
 sys.path.insert(0, "/tmp/pkgs")
-try:
-    from docx import Document
-except ImportError:
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "--target=/tmp/pkgs", "python-docx"])
-    from docx import Document
+
+for pkg, mod in [("python-docx", "docx"), ("pypdf", "pypdf")]:
+    try:
+        __import__(mod)
+    except ImportError:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "--target=/tmp/pkgs", pkg])
 
 import streamlit as st
-import urllib.request
-import urllib.parse
-import urllib.error
-import base64
-import json
+from docx import Document
+from pypdf import PdfReader
 import re
 import io
-import time
 
 st.set_page_config(page_title="Audit Report Auto-Filler", page_icon="📄", layout="centered")
-st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Step 1: ગ્રામ પંચાયત, તાલુકો, જિલ્લો)")
+st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (ગ્રામ પંચાયત, તાલુકો, જિલ્લો)")
 
-# 1. Free Gemini API Key Input
-api_key = st.text_input("🔑 તમારી Free Gemini API Key અહીં નાખો (પેસ્ટ કરીને Enter દબાવો):", type="password")
+# ૧. PDF અપલોડ કરો
+st.subheader("૧. ગ્રામ પંચાયત, તાલુકો અને જિલ્લો લખેલી PDF અપલોડ કરો")
+source_pdf = st.file_uploader("તમારી PDF ફાઈલ પસંદ કરો", type=["pdf"])
 
-# 2. Upload Source PDF or Photo
-st.subheader("૧. માહિતી વાળી PDF અથવા ફોટો અપલોડ કરો")
-source_file = st.file_uploader("વાર્ષિક સરવૈયુ PDF અથવા ફોટો પસંદ કરો", type=["pdf", "jpg", "jpeg", "png"])
+def extract_details_from_pdf(pdf_bytes):
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    full_text = ""
+    for page in reader.pages:
+        extracted = page.extract_text()
+        if extracted:
+            full_text += extracted + "\n"
 
-def call_gemini_rest(api_key, file_bytes, mime_type, prompt_text):
-    sub = "generativelanguage"
-    dom = "googleapis.com"
-    b64_data = base64.b64encode(file_bytes).decode("utf-8")
+    # PDF માંથી ગ્રામ પંચાયત, તાલુકો અને જિલ્લો શોધવા માટે
+    gp_match = re.search(r"(?:ગૃપ\s*)?ગ્રામ\s*પંચાયત\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
+    taluka_match = re.search(r"તાલુકો\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
+    dist_match = re.search(r"[જજી]લ્લો\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
+
+    gp = gp_match.group(1).strip() if gp_match else ""
+    taluka = taluka_match.group(1).strip() if taluka_match else ""
+    dist = dist_match.group(1).strip() if dist_match else ""
+
+    return gp, taluka, dist, full_text
+
+gp_auto, taluka_auto, dist_auto = "", "", ""
+
+if source_pdf:
+    gp_auto, taluka_auto, dist_auto, raw_text = extract_details_from_pdf(source_pdf.getvalue())
+    if gp_auto or taluka_auto or dist_auto:
+        st.success("✅ PDF માંથી વિગતો મળી ગઈ છે!")
+    else:
+        st.info("ℹ️ જો PDF સ્કેન કરેલો ફોટો હશે તો નીચેના ખાનામાં જાતે લખી શકો છો.")
     
-    payload = {
-        "contents": [{
-            "parts": [
-                {"inline_data": {"mime_type": mime_type, "data": b64_data}},
-                {"text": prompt_text}
-            ]
-        }],
-        "generationConfig": {
-            "response_mime_type": "application/json"
-        }
-    }
-    
-    # જો એક મોડેલ વ્યસ્ત (503) હોય તો તરત જ બીજું મોડેલ ટ્રાય કરશે
-    models_to_try = [
-        "gemini-2.0-flash",
-        "gemini-2.5-flash",
-        "gemini-2.0-flash-lite",
-        "gemini-flash-latest"
-    ]
-    last_error = None
-    
-    for model_name in models_to_try:
-        url = f"https://{sub}.{dom}/v1beta/models/{model_name}:generateContent?key={api_key}"
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST"
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=90) as resp:
-                result = json.loads(resp.read().decode("utf-8"))
-                return result["candidates"][0]["content"]["parts"][0]["text"]
-        except urllib.error.HTTPError as e:
-            err_body = e.read().decode("utf-8", errors="ignore")
-            last_error = f"HTTP {e.code}: {err_body}"
-            # 404 (ન મળ્યું), 503 (સર્વર વ્યસ્ત), 429 (લિમિટ) હોય તો આગળનું મોડેલ વાપરશે
-            if e.code in (404, 503, 429, 500):
-                time.sleep(1)
-                continue
-            else:
-                raise Exception(last_error)
-        except Exception as e:
-            last_error = str(e)
-            continue
-                
-    raise Exception(last_error or "બધા સર્વર વ્યસ્ત છે, ૧૦ સેકન્ડ પછી ફરી પ્રયત્ન કરો.")
-
-def search_internet_for_location(gp_name):
-    """ઈન્ટરનેટ (OpenStreetMap) પરથી ગામ/ગ્રામ પંચાયતનો તાલુકો અને જિલ્લો શોધવા માટે"""
-    try:
-        query = urllib.parse.quote(f"{gp_name}, Gujarat, India")
-        sub = "nominatim"
-        dom = "openstreetmap.org"
-        url = f"https://{sub}.{dom}/search?q={query}&format=json&addressdetails=1&limit=1&accept-language=gu"
-        req = urllib.request.Request(url, headers={"User-Agent": "GujaratAuditHelper/1.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            if data:
-                addr = data[0].get("address", {})
-                taluka = addr.get("county") or addr.get("suburb") or addr.get("town") or ""
-                district = addr.get("state_district") or addr.get("city") or ""
-                taluka = taluka.replace("તાલુકો", "").replace("Taluka", "").strip()
-                district = district.replace("જિલ્લો", "").replace("જીલ્લો", "").replace("District", "").strip()
-                return taluka, district
-    except Exception:
-        pass
-    return "", ""
-
-if source_file and api_key:
-    if st.button("🤖 AI અને ઈન્ટરનેટ વડે ગ્રામ પંચાયત, તાલુકો અને જિલ્લો શોધો"):
-        with st.spinner("ફાઈલ વાંચીને ઈન્ટરનેટ પરથી તાલુકો અને જિલ્લો શોધી રહ્યા છીએ..."):
-            try:
-                prompt = """
-                You are an expert Gujarat Gram Panchayat Audit assistant.
-                Look at this document/image carefully.
-                1. Find the Gram Panchayat name (ગ્રામ પંચાયત / ગૃપ ગ્રામ પંચાયત). Remove words like 'ગૃપ ગ્રામ પંચાયત' or 'ગ્રામ પંચાયત' and give only the village/panchayat name (e.g. ગોદડીયા).
-                2. Find the Taluka (તાલુકો) and District (જિલ્લો) if written in the document.
-                3. If Taluka or District is NOT written in the document, use your knowledge of Gujarat villages and Gram Panchayats to find the exact Taluka and District.
-                
-                Return ONLY a valid JSON object in Gujarati script:
-                {
-                    "gram_panchayat": "ગોદડીયા",
-                    "taluka": "વઘઈ",
-                    "district": "ડાંગ"
-                }
-                """
-                raw_json = call_gemini_rest(api_key.strip(), source_file.getvalue(), source_file.type, prompt)
-                data = json.loads(raw_json)
-                
-                gp = data.get("gram_panchayat", "").strip()
-                taluka = data.get("taluka", "").strip()
-                district = data.get("district", "").strip()
-                
-                if gp and (not taluka or not district):
-                    net_taluka, net_district = search_internet_for_location(gp)
-                    if not taluka:
-                        taluka = net_taluka
-                    if not district:
-                        district = net_district
-
-                st.session_state["gp"] = gp
-                st.session_state["taluka"] = taluka
-                st.session_state["district"] = district
-                st.success("✅ વિગતો સફળતાપૂર્વક મળી ગઈ છે!")
-            except Exception as e:
-                st.error(f"ભૂલ આવી: {e}")
-elif source_file and not api_key:
-    st.warning("👆 ઉપરના ખાનામાં API Key પેસ્ટ કરીને **Enter** દબાવો.")
+    with st.expander("PDF માંથી વંચાયેલું લખાણ જુઓ"):
+        st.text(raw_text[:1000] if raw_text.strip() else "આ PDF માં ટેક્સ્ટ નથી (ફોટો/સ્કેન PDF છે).")
 
 st.divider()
 
-# 3. Verify / Edit Extracted Values
-st.subheader("૨. શોધાયેલી વિગતો ચકાસો (આપોઆપ ભરાશે)")
+# ૨. વિગતો ચકાસો
+st.subheader("૨. ગ્રામ પંચાયત, તાલુકો અને જિલ્લો ચકાસો")
 col1, col2, col3 = st.columns(3)
 with col1:
-    gp_val = st.text_input("ગ્રામ પંચાયત:", value=st.session_state.get("gp", ""))
+    gp_val = st.text_input("ગ્રામ પંચાયત:", value=gp_auto)
 with col2:
-    taluka_val = st.text_input("તાલુકો:", value=st.session_state.get("taluka", ""))
+    taluka_val = st.text_input("તાલુકો:", value=taluka_auto)
 with col3:
-    dist_val = st.text_input("જિલ્લો:", value=st.session_state.get("district", ""))
+    dist_val = st.text_input("જિલ્લો:", value=dist_auto)
 
 st.divider()
 
-# 4. Upload Your Audit Report Word File (.docx) & Replace Everywhere
+# ૩. Word ફાઈલમાં બધી જગ્યાએ નામ બદલો
 st.subheader("૩. તમારી ઓડિટ રિપોર્ટ Word ફાઈલ (.docx) અપલોડ કરો")
 word_file = st.file_uploader("તમારી Word ફાઈલ પસંદ કરો", type=["docx"])
 
@@ -206,7 +117,7 @@ if word_file and st.button("⚡ Word ફાઈલમાં બધી જગ્�
         updated_docx = replace_panchayat_details_in_docx(
             word_file.getvalue(), gp_val, taluka_val, dist_val
         )
-        st.success(f"✅ ફાઈલમાં બધી જગ્યાએ 'ગ્રામ પંચાયત {gp_val}, તાલુકો {taluka_val}, જિલ્લો {dist_val}' અપડેટ થઈ ગયું છે!")
+        st.success(f"✅ ફાઈલમાં બધી જગ્યાએ 'ગ્રામ પંચાયત {gp_val}, તાલુકો {taluka_val}, જિલ્લો {dist_val}' બદલાઈ ગયું છે!")
         st.download_button(
             label=f"📥 {gp_val}_Audit_Report.docx ડાઉનલોડ કરો",
             data=updated_docx,
