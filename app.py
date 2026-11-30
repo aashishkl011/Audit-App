@@ -180,7 +180,6 @@ with col_a:
 with col_b:
     interest_val = st.number_input("વ્યાજ { }:", value=extracted["interest"], step=10.0, format="%.2f")
 
-# Auto-adjust Grant if Total Income was read from PDF so Interest + Grant always equals Total Income
 if extracted["total_income_pdf"] > 0 and interest_val <= extracted["total_income_pdf"]:
     default_grant = round(extracted["total_income_pdf"] - interest_val, 2)
 else:
@@ -271,3 +270,5 @@ def update_word_document(doc_bytes, gp, taluka, dist, vals):
         if taluka:
             apply_regex_group_replacement(p, r"(તાલુકો\s+)([^\s,।\n]+)", 2, taluka)
         if dist:
+            apply_regex_group_replacement(p, r"([જજી]લ્લો\s+)([^\s,।\n]+)", 2, dist)
+
