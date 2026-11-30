@@ -1,0 +1,134 @@
+import streamlit as st
+from google import genai
+from google.genai import types
+from docx import Document
+import json
+import re
+import io
+
+st.set_page_config(page_title="Audit Report Auto-Filler", page_icon="📄", layout="centered")
+st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Step 1: ગ્રામ પંચાયત, તાલુકો, જિલ્લો)")
+
+# 1. Free Gemini API Key Input (Saved in browser session)
+api_key = st.text_input("🔑 તમારી Free Gemini API Key અહીં નાખો (://google.com પરથી):", type="password")
+
+# 2. Upload Source PDF or Photo (વાર્ષિક સરવૈયુ / રેકર્ડ)
+st.subheader("૧. માહિતી વાળી PDF અથવા ફોટો અપલોડ કરો")
+source_file = st.file_uploader("વાર્ષિક સરવૈયુ PDF અથવા ફોટો પસંદ કરો", type=["pdf", "jpg", "jpeg", "png"])
+
+if source_file and api_key:
+    if st.button("🤖 AI વડે ગ્રામ પંચાયત, તાલુકો અને જિલ્લો શોધો"):
+        with st.spinner("ફાઈલ વાંચીને ઈન્ટરનેટ/AI પરથી તાલુકો અને જિલ્લો શોધી રહ્યા છીએ..."):
+            try:
+                client = genai.Client(api_key=api_key)
+                file_bytes = source_file.getvalue()
+                mime_type = source_file.type
+
+                prompt = """
+                You are an expert Gujarat Gram Panchayat Audit assistant.
+                Look at this document/image carefully.
+                1. Find the Gram Panchayat name (ગ્રામ પંચાયત / ગૃપ ગ્રામ પંચાયત).
+                2. Find the Taluka (તાલુકો) and District (જિલ્લો) if written.
+                3. CRITICAL: If Taluka or District is NOT written in the document, use your knowledge of Gujarat geography and Gram Panchayats to accurately identify the exact Taluka and District for that Gram Panchayat.
+                
+                Return ONLY a valid JSON object in Gujarati script (no English, no extra words):
+                {
+                    "gram_panchayat": "ફક્ત ગામ/પંચાયતનું નામ (દા.ત. ગોદડીયા)",
+                    "taluka": "ફક્ત તાલુકાનું નામ (દા.ત. વઘઈ)",
+                    "district": "ફક્ત જિલ્લાનું નામ (દા.ત. ડાંગ)"
+                }
+                """
+
+                response = client.models.generate_content(
+                    model="gemini-2.5-flash",
+                    contents=[
+                        types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
+                        prompt
+                    ],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json"
+                    )
+                )
+
+                data = json.loads(response.text)
+                st.session_state["gp"] = data.get("gram_panchayat", "")
+                st.session_state["taluka"] = data.get("taluka", "")
+                st.session_state["district"] = data.get("district", "")
+                st.success("✅ વિગતો સફળતાપૂર્વક મળી ગઈ છે!")
+            except Exception as e:
+                st.error(f"ભૂલ આવી: {e}")
+
+st.divider()
+
+# 3. Verify / Edit Extracted Values
+st.subheader("૨. શોધાયેલી વિગતો ચકાસો")
+col1, col2, col3 = st.columns(3)
+with col1:
+    gp_val = st.text_input("ગ્રામ પંચાયત:", value=st.session_state.get("gp", ""))
+with col2:
+    taluka_val = st.text_input("તાલુકો:", value=st.session_state.get("taluka", ""))
+with col3:
+    dist_val = st.text_input("જિલ્લો:", value=st.session_state.get("district", ""))
+
+st.divider()
+
+# 4. Upload Your Audit Report Word File (.docx) & Replace Everywhere
+st.subheader("૩. તમારી ઓડિટ રિપોર્ટ Word ફાઈલ (.docx) અપલોડ કરો")
+word_file = st.file_uploader("તમારી Word ફાઈલ પસંદ કરો", type=["docx"])
+
+def replace_panchayat_details_in_docx(doc_bytes, new_gp, new_taluka, new_dist):
+    doc = Document(io.BytesIO(doc_bytes))
+
+    def update_paragraph(p):
+        text = p.text
+        if not any(k in text for k in ["ગ્રામ પંચાયત", "તાલુકો", "જિલ્લો", "જીલ્લો"]):
+            return
+
+        # Replace 'ગ્રામ પંચાયત ડોકપાતળ' -> 'ગ્રામ પંચાયત <new_gp>'
+        if new_gp:
+            text = re.sub(r"(ગ્રામ\s*પંચાયત\s+)([^\s,।\n]+)", rf"\g<1>{new_gp}", text)
+        # Replace 'તાલુકો વઘઈ' -> 'તાલુકો <new_taluka>'
+        if new_taluka:
+            text = re.sub(r"(તાલુકો\s+)([^\s,।\n]+)", rf"\g<1>{new_taluka}", text)
+        # Replace 'જિલ્લો ડાંગ' or 'જીલ્લો ડાંગ' -> 'જિલ્લો <new_dist>'
+        if new_dist:
+            text = re.sub(r"([જજી]લ્લો\s+)([^\s,।\n]+)", rf"\g<1>{new_dist}", text)
+
+        p.text = text
+
+    # Update all normal paragraphs
+    for p in doc.paragraphs:
+        update_paragraph(p)
+
+    # Update all tables (including header boxes and copy-to sections)
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for p in cell.paragraphs:
+                    update_paragraph(p)
+
+    # Update headers and footers
+    for section in doc.sections:
+        for p in section.header.paragraphs:
+            update_paragraph(p)
+        for p in section.footer.paragraphs:
+            update_paragraph(p)
+
+    out = io.BytesIO()
+    doc.save(out)
+    return out.getvalue()
+
+if word_file and st.button("⚡ Word ફાઈલમાં બધી જગ્યાએ નામ બદલો અને ડાઉનલોડ કરો"):
+    if not (gp_val and taluka_val and dist_val):
+        st.warning("કૃપા કરીને ઉપર ગ્રામ પંચાયત, તાલુકો અને જિલ્લો ત્રણેય વિગત ભરો.")
+    else:
+        updated_docx = replace_panchayat_details_in_docx(
+            word_file.getvalue(), gp_val, taluka_val, dist_val
+        )
+        st.success(f"✅ ફાઈલમાં બધી જગ્યાએ 'ગ્રામ પંચાયત {gp_val}, તાલુકો {taluka_val}, જિલ્લો {dist_val}' અપડેટ થઈ ગયું છે!")
+        st.download_button(
+            label=f"📥 {gp_val}_Audit_Report.docx ડાઉનલોડ કરો",
+            data=updated_docx,
+            file_name=f"{gp_val}_Audit_Report.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
