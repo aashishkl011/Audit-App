@@ -276,3 +276,4 @@ def update_word_document(doc_bytes, gp, taluka, dist, vals, para4_data=None):
     bracket_rules = [
         (rf"\(\(({num_pat})\)\)", vals["grand_total"]),
         (rf"\{{\{{({num_pat})\}}\}}", vals["expense"]),
+    ]
