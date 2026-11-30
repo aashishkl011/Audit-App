@@ -18,9 +18,8 @@ import re
 import io
 
 st.set_page_config(page_title="Audit Report Auto-Filler", page_icon="📄", layout="centered")
-st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Step 1 + Step 2)")
+st.title("📄 ઓડિટ રિપોર્ટ ઓટો-ફિલર (Complete Auto-Updater)")
 
-# --- Gujarati Digit & Currency Helpers ---
 GUJ_DIGITS = str.maketrans("0123456789", "૦૧૨૩૪૫૬૭૮૯")
 ENG_DIGITS = str.maketrans("૦૧૨૩૪૫૬૭૮૯", "0123456789")
 
@@ -35,6 +34,8 @@ def to_float(num_str):
 
 def format_gujarati_currency(amount, decimals=2):
     """Formats float into Indian comma style with Gujarati digits (e.g. ૨૩,૪૧,૧૦૨.૦૦)"""
+    if abs(amount) < 0.005:
+        amount = 0.0
     neg = amount < 0
     amount = abs(amount)
     int_part, dec_part = f"{amount:.{decimals}f}".split(".")
@@ -61,7 +62,6 @@ def extract_details_from_pdf(pdf_bytes):
         if extracted:
             full_text += extracted + "\n"
 
-    # Step 1: Gram Panchayat, Taluka, District (with OCR tolerance)
     gp_match = re.search(r"(?:ગૃપ\s*)?ગ્રામ\s*પં[^\s]{1,5}ત\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
     taluka_match = re.search(r"તા[^\s]{1,4}ક[ોા]\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
     dist_match = re.search(r"[જજી][^\s]{1,5}લ[ોા]\s*[:\-–]?\s*([^\s,।\n]+)", full_text)
@@ -70,12 +70,10 @@ def extract_details_from_pdf(pdf_bytes):
     taluka = taluka_match.group(1).strip() if taluka_match else ""
     dist = dist_match.group(1).strip() if dist_match else ""
 
-    # Step 2: Flexible Amount Extractor
     def find_amount(label_regex):
         m = re.search(label_regex + r"[^\d૦-૯\n]{0,45}([\d૦-૯,]+(?:\.\d{1,2})?)", full_text, re.IGNORECASE)
         return to_float(m.group(1)) if m else 0.0
 
-    # Matches: ઉઘડતી સિલક, ઉધડતી સીલક, ઉ.સિ., Opening Balance, Ughadati Silak, O.B.
     opening_pat = (
         r"(?:"
         r"ઉ[ઘધ][ડદ]તી\s*[સસી]ી?લક|"
@@ -87,19 +85,15 @@ def extract_details_from_pdf(pdf_bytes):
     )
     opening_bal = find_amount(opening_pat)
 
-    # Matches: વ્યાજ, વયાજ, વ્ યાજ, બેંક વ્યાજ, Interest
     interest_pat = r"(?:(?:બે[ંન્]ક\s*)?વ્?\s*યાજ(?:\s*ની\s*આવક|\s*આવક|\s*જમા)?|bank\s*interest|interest)"
     interest = find_amount(interest_pat)
 
-    # Matches: કુલ આવક, Total Income
     total_income_pat = r"(?:કુલ\s*આવક|total\s*income|total\s*receipt)"
     total_income_pdf = find_amount(total_income_pat)
 
-    # Matches: ગ્રાન્ટ, અનુદાન, Grant
     grant_pat = r"(?:ગ્રાન્ટ|અનુદાન|grant)"
     grant = find_amount(grant_pat)
 
-    # Smart Math Fallback: If Total Income is known, check all numbers in PDF to find pair (Interest + Grant = Total Income)
     if total_income_pdf > 0.0 and interest == 0.0:
         all_nums = [to_float(x) for x in re.findall(r"[\d૦-૯,]+\.\d{2}", full_text)]
         for n in all_nums:
@@ -113,11 +107,9 @@ def extract_details_from_pdf(pdf_bytes):
     if grant == 0.0 and total_income_pdf > 0.0:
         grant = max(0.0, total_income_pdf - interest)
 
-    # Matches: કુલ ખર્ચ, Total Expense
     expense_pat = r"(?:કુલ\s*ખર્ચ|total\s*exp(?:ense|enditure)?)"
     total_exp = find_amount(expense_pat)
 
-    # Matches: બંધ સિલક, બંઘ સીલક, બં.સિ., Closing Balance, Bandh Silak, C.B.
     closing_pat = (
         r"(?:"
         r"બં[ધઘ]\s*[સસી]ી?લક|"
@@ -172,26 +164,30 @@ with c3:
 
 st.divider()
 
-# Step 2 Fields
-st.subheader("૩. સરવૈયાની રકમ (ફકરા નં. ૪, પત્રક-૨ અને પત્રક-૪ માટે)")
-col_a, col_b, col_c = st.columns(3)
+# Step 2 Fields: રોજમેળ / પાસબુક મુજબ
+st.subheader("૩. રોજમેળ / સરવૈયાની રકમ (કૌંસ, પત્રક-૨ અને પત્રક-૪ માટે)")
+col_a, col_b, col_c, col_other = st.columns(4)
 with col_a:
     opening_val = st.number_input("ઉઘડતી સિલક ( ):", value=extracted["opening"], step=100.0, format="%.2f")
 with col_b:
     interest_val = st.number_input("વ્યાજ { }:", value=extracted["interest"], step=10.0, format="%.2f")
+with col_c:
+    other_income_val = st.number_input("અન્ય આવક:", value=0.0, step=10.0, format="%.2f")
 
-if extracted["total_income_pdf"] > 0 and interest_val <= extracted["total_income_pdf"]:
-    default_grant = round(extracted["total_income_pdf"] - interest_val, 2)
+if extracted["total_income_pdf"] > 0 and (interest_val + other_income_val) <= extracted["total_income_pdf"]:
+    default_grant = round(extracted["total_income_pdf"] - interest_val - other_income_val, 2)
 else:
     default_grant = extracted["grant"]
 
-with col_c:
+with col_other:
     grant_val = st.number_input("ગ્રાન્ટ []:", value=default_grant, step=100.0, format="%.2f")
 
-total_income_calc = interest_val + grant_val
-grand_total_calc = opening_val + total_income_calc
+col_inc, col_d, col_e, col_f = st.columns(4)
+total_income_default = interest_val + grant_val + other_income_val
+with col_inc:
+    total_income_val = st.number_input("કુલ આવક (ગ્રાન્ટ+વ્યાજ+અન્ય):", value=total_income_default, step=100.0, format="%.2f")
 
-col_d, col_e, col_f = st.columns(3)
+grand_total_calc = opening_val + total_income_val
 with col_d:
     grand_total_val = st.number_input("કુલ એકંદરે (( )):", value=grand_total_calc, step=100.0, format="%.2f")
 with col_e:
@@ -201,12 +197,34 @@ closing_default = (grand_total_val - expense_val) if (grand_total_val > 0 or exp
 with col_f:
     closing_val = st.number_input("બંધ સિલક [[]]:", value=closing_default, step=100.0, format="%.2f")
 
-st.caption(f"કુલ આવક (વ્યાજ + ગ્રાન્ટ) આપોઆપ ગણાયેલ: **{format_gujarati_currency(total_income_calc)}**")
+st.divider()
+
+# Step 3 Fields: ફકરા નં. ૪ (ઈ-ગ્રામ સ્વરાજ કેશબુક મુજબ)
+st.subheader("૪. ફકરા નં. ૪ ટેબલ માટે (ઈ-ગ્રામ સ્વરાજ કેશબુક મુજબ)")
+update_para4 = st.checkbox("ફકરા નં. ૪ નું તફાવત દર્શાવતું પત્રક પણ અપડેટ કરો", value=True)
+if update_para4:
+    e1, e2, e3, e4 = st.columns(4)
+    with e1:
+        eg_opening = st.number_input("ઈ-ગ્રામ ઉઘડતી સિલક:", value=0.0, step=100.0, format="%.2f")
+    with e2:
+        eg_interest = st.number_input("ઈ-ગ્રામ વ્યાજ:", value=0.0, step=10.0, format="%.2f")
+    with e3:
+        eg_grant = st.number_input("ઈ-ગ્રામ ગ્રાન્ટ:", value=0.0, step=100.0, format="%.2f")
+    with e4:
+        eg_expense = st.number_input("ઈ-ગ્રામ ખર્ચ:", value=0.0, step=100.0, format="%.2f")
+    eg_total = eg_opening + eg_interest + eg_grant
+    eg_closing = eg_total - eg_expense
+    st.caption(
+        f"ઈ-ગ્રામ કુલ: **{format_gujarati_currency(eg_total)}** | "
+        f"ઈ-ગ્રામ બંધ સિલક: **{format_gujarati_currency(eg_closing)}**"
+    )
+else:
+    eg_opening = eg_interest = eg_grant = eg_expense = eg_total = eg_closing = 0.0
 
 st.divider()
 
 # Upload & Process Word Document
-st.subheader("૪. તમારી ઓડિટ રિપોર્ટ Word ફાઈલ (.docx) અપલોડ કરો")
+st.subheader("૫. તમારી ઓડિટ રિપોર્ટ Word ફાઈલ (.docx) અપલોડ કરો")
 word_file = st.file_uploader("તમારી Word ફાઈલ પસંદ કરો", type=["docx"])
 
 def replace_span_in_runs(p, start, end, replacement_text):
@@ -235,40 +253,26 @@ def apply_regex_group_replacement(p, pattern, group_idx, replacement_text):
         start, end = m.span(group_idx)
         replace_span_in_runs(p, start, end, replacement_text)
 
-def update_word_document(doc_bytes, gp, taluka, dist, vals):
+def set_cell_text_preserving_style(cell, new_text):
+    """Updates a table cell while preserving font family, size, color, and alignment."""
+    if not cell.paragraphs:
+        cell.text = new_text
+        return
+    p = cell.paragraphs[0]
+    if p.runs:
+        p.runs[0].text = new_text
+        for r in p.runs[1:]:
+            r.text = ""
+    else:
+        p.text = new_text
+    for extra_p in cell.paragraphs[1:]:
+        for r in extra_p.runs:
+            r.text = ""
+
+def update_word_document(doc_bytes, gp, taluka, dist, vals, para4_data=None):
     doc = Document(io.BytesIO(doc_bytes))
 
-    # 1. Bracketed values in paragraphs/tables
     num_pat = r"[\d૦-૯,]+\.\d{1,2}"
     bracket_rules = [
         (rf"\(\(({num_pat})\)\)", vals["grand_total"]),
         (rf"\{{\{{({num_pat})\}}\}}", vals["expense"]),
-        (rf"\[\[({num_pat})\]\]", vals["closing"]),
-        (rf"(?<!\()\((?!\()({num_pat})\)(?!\))", vals["opening"]),
-        (rf"(?<!\{{)\{{(?!\{{)({num_pat})\}}(?!\}})", vals["interest"]),
-        (rf"(?<!\[)\[(?!\[)({num_pat})\](?!\])", vals["grant"]),
-    ]
-
-    # 2. Exact template values in ફકરા નં. ૪, પત્રક-૨, and પત્રક-૪ tables
-    template_table_replacements = [
-        ("૧૫,૧૭,૦૭૨.૦૦", vals["opening"]),
-        ("૩૬,૧૮૬.૦૦", vals["interest"]),
-        ("૧૪,૧૬,૭૪૧.૦૦", vals["grant"]),
-        ("૧૪,૫૨,૯૨૭.૦૦", vals["total_income"]),
-        ("૨૯,૬૯,૯૯૯.૦૦", vals["grand_total"]),
-        ("૧૩,૯૧,૩૬૧.૦૦", vals["expense"]),
-        ("૧૩,૯૧,૩૬૧.૦", vals["expense_1dec"]),
-        ("૧૫,૭૮,૬૩૮.૦૦", vals["closing"]),
-    ]
-
-    def process_paragraph(p, is_table_cell=False):
-        if not p.runs:
-            return
-        # Step 1: Panchayat, Taluka, District
-        if gp:
-            apply_regex_group_replacement(p, r"(ગ્રામ\s*પંચાયત\s+)([^\s,।\n]+)", 2, gp)
-        if taluka:
-            apply_regex_group_replacement(p, r"(તાલુકો\s+)([^\s,।\n]+)", 2, taluka)
-        if dist:
-            apply_regex_group_replacement(p, r"([જજી]લ્લો\s+)([^\s,।\n]+)", 2, dist)
-
