@@ -70,9 +70,9 @@ def extract_details_from_pdf(pdf_bytes):
     taluka = taluka_match.group(1).strip() if taluka_match else ""
     dist = dist_match.group(1).strip() if dist_match else ""
 
-    # Step 2: Flexible Amount Extractor (handles Gujarati typos, OCR quirks, English, and short forms)
+    # Step 2: Flexible Amount Extractor
     def find_amount(label_regex):
-        m = re.search(label_regex + r"[^\d૦-૯\n]{0,40}([\d૦-૯,]+(?:\.\d{1,2})?)", full_text, re.IGNORECASE)
+        m = re.search(label_regex + r"[^\d૦-૯\n]{0,45}([\d૦-૯,]+(?:\.\d{1,2})?)", full_text, re.IGNORECASE)
         return to_float(m.group(1)) if m else 0.0
 
     # Matches: ઉઘડતી સિલક, ઉધડતી સીલક, ઉ.સિ., Opening Balance, Ughadati Silak, O.B.
@@ -87,8 +87,8 @@ def extract_details_from_pdf(pdf_bytes):
     )
     opening_bal = find_amount(opening_pat)
 
-    # Matches: વ્યાજ, બેંક વ્યાજ, બેન્ક વ્યાજ, વ્યાજની આવક, Interest
-    interest_pat = r"(?:(?:બે[ંન્]ક\s*)?વ્યાજ(?:\s*ની\s*આવક|\s*આવક|\s*જમા)?|bank\s*interest|interest)"
+    # Matches: વ્યાજ, વયાજ, વ્ યાજ, બેંક વ્યાજ, Interest
+    interest_pat = r"(?:(?:બે[ંન્]ક\s*)?વ્?\s*યાજ(?:\s*ની\s*આવક|\s*આવક|\s*જમા)?|bank\s*interest|interest)"
     interest = find_amount(interest_pat)
 
     # Matches: કુલ આવક, Total Income
@@ -98,6 +98,18 @@ def extract_details_from_pdf(pdf_bytes):
     # Matches: ગ્રાન્ટ, અનુદાન, Grant
     grant_pat = r"(?:ગ્રાન્ટ|અનુદાન|grant)"
     grant = find_amount(grant_pat)
+
+    # Smart Math Fallback: If Total Income is known, check all numbers in PDF to find pair (Interest + Grant = Total Income)
+    if total_income_pdf > 0.0 and interest == 0.0:
+        all_nums = [to_float(x) for x in re.findall(r"[\d૦-૯,]+\.\d{2}", full_text)]
+        for n in all_nums:
+            if 0 < n < total_income_pdf:
+                partner = round(total_income_pdf - n, 2)
+                if any(abs(x - partner) < 0.05 for x in all_nums):
+                    interest = min(n, partner)
+                    grant = max(n, partner)
+                    break
+
     if grant == 0.0 and total_income_pdf > 0.0:
         grant = max(0.0, total_income_pdf - interest)
 
@@ -144,7 +156,7 @@ if source_pdf:
     extracted = extract_details_from_pdf(source_pdf.getvalue())
     st.success("✅ PDF વંચાઈ ગઈ છે! નીચે બધી વિગતો ચકાસો.")
     with st.expander("PDF માંથી વંચાયેલું લખાણ જુઓ"):
-        st.text(extracted["raw_text"][:2000])
+        st.text(extracted["raw_text"][:2500])
 
 st.divider()
 
@@ -160,22 +172,22 @@ with c3:
 
 st.divider()
 
-# Step 2 Fields (પત્રક-૨ અને પત્રક-૪ ની રકમ)
-st.subheader("૩. સરવૈયાની રકમ (પત્રક-૨ અને પત્રક-૪ માટે)")
+# Step 2 Fields
+st.subheader("૩. સરવૈયાની રકમ (ફકરા નં. ૪, પત્રક-૨ અને પત્રક-૪ માટે)")
 col_a, col_b, col_c = st.columns(3)
 with col_a:
     opening_val = st.number_input("ઉઘડતી સિલક ( ):", value=extracted["opening"], step=100.0, format="%.2f")
 with col_b:
     interest_val = st.number_input("વ્યાજ { }:", value=extracted["interest"], step=10.0, format="%.2f")
 
-# If Total Income was read from PDF and Grant wasn't separate, auto-adjust Grant when Interest changes
-auto_grant = (
-    max(0.0, extracted["total_income_pdf"] - interest_val)
-    if (extracted["total_income_pdf"] > 0 and extracted["grant"] == max(0.0, extracted["total_income_pdf"] - extracted["interest"]))
-    else extracted["grant"]
-)
+# Auto-adjust Grant if Total Income was read from PDF so Interest + Grant always equals Total Income
+if extracted["total_income_pdf"] > 0 and interest_val <= extracted["total_income_pdf"]:
+    default_grant = round(extracted["total_income_pdf"] - interest_val, 2)
+else:
+    default_grant = extracted["grant"]
+
 with col_c:
-    grant_val = st.number_input("ગ્રાન્ટ []:", value=auto_grant, step=100.0, format="%.2f")
+    grant_val = st.number_input("ગ્રાન્ટ []:", value=default_grant, step=100.0, format="%.2f")
 
 total_income_calc = interest_val + grant_val
 grand_total_calc = opening_val + total_income_calc
@@ -238,7 +250,7 @@ def update_word_document(doc_bytes, gp, taluka, dist, vals):
         (rf"(?<!\[)\[(?!\[)({num_pat})\](?!\])", vals["grant"]),
     ]
 
-    # 2. Template figures in પત્રક-૨ and પત્રક-૪ tables (પત્રક-૫ excluded)
+    # 2. Exact template values in ફકરા નં. ૪, પત્રક-૨, and પત્રક-૪ tables
     template_table_replacements = [
         ("૧૫,૧૭,૦૭૨.૦૦", vals["opening"]),
         ("૩૬,૧૮૬.૦૦", vals["interest"]),
@@ -259,13 +271,3 @@ def update_word_document(doc_bytes, gp, taluka, dist, vals):
         if taluka:
             apply_regex_group_replacement(p, r"(તાલુકો\s+)([^\s,।\n]+)", 2, taluka)
         if dist:
-            apply_regex_group_replacement(p, r"([જજી]લ્લો\s+)([^\s,।\n]+)", 2, dist)
-
-        # Step 2: Bracketed figures
-        for pat, new_val in bracket_rules:
-            apply_regex_group_replacement(p, pat, 1, new_val)
-
-        # Step 3: Table cells (પત્રક-૨ and પત્રક-૪)
-        if is_table_cell:
-            for old_str, new_val in template_table_replacements:
-                apply_regex_group_replacement(p, rf"({re.escape(old_str)})", 1, new_val)
